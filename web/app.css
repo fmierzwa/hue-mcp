@@ -429,6 +429,12 @@ input[type="range"].ct:focus-visible { outline: 2px solid var(--focus); outline-
 .home-grid:has(.room.is-selected) .room.is-on:not(.is-selected):hover { filter: saturate(0.88) brightness(0.92); }
 /* keyboard focus rings the whole card instead of the name */
 .room-open:focus-visible { outline: none; }
+/* The whole card selects the room: the name button stretches over the card, and the switch,
+   slider and number field sit above that layer so they keep working. */
+.room-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-lg); }
+.room .switch, .room .level-row { position: relative; z-index: 1; }
+.room { cursor: pointer; }
+.room .level-row { cursor: default; }
 .room:has(.room-open:focus-visible) { outline-color: var(--focus); }
 .room-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .room-open {
