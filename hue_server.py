@@ -11,6 +11,8 @@ Features:
     - Scene handling and custom lighting setups
     - Activity-based presets for different moods
     - Dynamic lighting effects
+    - Optional Hue Remote API (cloud) connection, see docs/REMOTE_API.md
+    - Lighting schedules that appear in the Philips Hue app, see docs/APP_AUTOMATIONS.md
 
 Requirements:
     - phue: Python library for Philips Hue API
@@ -21,6 +23,7 @@ Setup:
     2. Run the server: uv run python hue_server.py
     3. Press the link button on your Hue bridge when prompted during first run
     4. Configuration is saved in ~/.hue-mcp/config.json
+    (Remote mode: run `uv run python hue_remote.py login` once instead, see docs/REMOTE_API.md)
 
 Usage:
     # Development/testing mode with MCP Inspector
@@ -37,12 +40,13 @@ Usage:
 
 Author: Thomas Rohde
 License: MIT
-Version: 0.3.0
+Version: 0.4.0
 """
 
 import json
 import logging
 import os
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -50,6 +54,9 @@ from typing import Any
 
 from mcp.server.fastmcp import Context, FastMCP
 from phue import Bridge
+
+import hue_app_automations
+from hue_remote import RemoteBridge, remote_configured
 
 # --- Configuration ---
 # You can customize these values or load from a config file
@@ -100,6 +107,14 @@ async def hue_lifespan(server: FastMCP) -> AsyncIterator[HueContext]:
                 logger.info(f"Loaded configuration from {CONFIG_FILE}")
         except Exception as e:
             logger.error(f"Error loading config: {e}")
+
+    # Prefer the Hue Remote API (cloud) when a cloud login exists
+    if remote_configured():
+        logger.info("Using Hue Remote API (cloud) connection")
+        bridge = RemoteBridge()
+        light_info = bridge.get_light()
+        yield HueContext(bridge=bridge, light_info=light_info)
+        return
 
     # Initialize Bridge
     try:
@@ -1095,6 +1110,83 @@ def set_light_effect(light_id: int, effect: str, ctx: Context) -> str:
         logger.error(f"Error setting effect {effect} on light {light_id}: {e}")
         return f"Error: {str(e)}"
 
+# --- Hue app automations (visible and editable in the Philips Hue app) ---
+
+@mcp.tool()
+def list_app_automations() -> str:
+    """
+    List the automations shown in the Philips Hue app (schedules, wake up, go to sleep, timers, ...)
+    with time, days, rooms and actions where readable.
+    """
+    try:
+        return json.dumps(hue_app_automations.list_automations(), indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error listing app automations: {e}")
+        return f"Error: {str(e)}"
+
+
+@mcp.tool()
+def create_app_schedule(
+    name: str,
+    start_time: str,
+    target: str = "all",
+    end_time: str | None = None,
+    days: list[str] | None = None,
+    action: str = "on",
+    brightness_percent: float | None = None,
+    color_temperature: int | None = None,
+    scene: str | None = None,
+    randomize_minutes: int | None = None,
+    enabled: bool = True,
+) -> str:
+    """
+    Create a "Lighting schedule" automation that appears in the Philips Hue app and runs on the bridge.
+
+    Args:
+        name: Name shown in the Hue app (max 32 characters)
+        start_time: Start "HH:MM" (bridge time zone, Europe/Berlin)
+        target: "all" for all lights, or a room/zone name such as "Wohnzimmer"
+        end_time: Optional end "HH:MM"; the lights turn off at the end
+        Only action "on"/"scene" schedules are shown in the Hue app (they recall a scene).
+        days: Repeat days, e.g. ["monday"], ["weekdays"], ["weekend"], ["daily"] (German aliases work too).
+              Empty = once, at the next occurrence of start_time. Hue schedules have no calendar
+              date: for a specific date use that weekday and delete the automation afterwards.
+        action: "on", "off" or "scene"
+        brightness_percent: 1-100 for action "on" (default 100, like the app's "Bright")
+        color_temperature: Kelvin 2000-6500 for action "on" (default 2700 warm white)
+        scene: Existing scene name or ID, only with action "scene"
+        randomize_minutes: Optional random window like the app's "Randomize times" (e.g. 15)
+        enabled: Create active (True) or paused (False)
+    """
+    try:
+        result = hue_app_automations.create_schedule(
+            name=name, start_time=start_time, target=target, end_time=end_time, days=days,
+            action=action, brightness_percent=brightness_percent, color_temperature=color_temperature,
+            scene=scene, randomize_minutes=randomize_minutes, enabled=enabled,
+        )
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error creating app schedule: {e}")
+        return f"Error: {str(e)}"
+
+
+@mcp.tool()
+def set_app_automation_enabled(automation_id: str, enabled: bool) -> str:
+    """Turn a Hue app automation on (enabled=True) or pause it (enabled=False)."""
+    try:
+        return json.dumps(hue_app_automations.set_enabled(automation_id, enabled), indent=2)
+    except Exception as e:
+        return f"Error: {str(e)}"
+
+
+@mcp.tool()
+def delete_app_automation(automation_id: str) -> str:
+    """Delete a Hue app automation by its ID (from list_app_automations)."""
+    try:
+        return json.dumps(hue_app_automations.delete(automation_id), indent=2)
+    except Exception as e:
+        return f"Error: {str(e)}"
+
 # --- Prompts ---
 
 @mcp.prompt()
@@ -1149,7 +1241,7 @@ I'd like to understand how to set up scheduled lighting with my Philips Hue syst
 Please explain the options available for scheduling automatic lighting changes,
 including:
 
-- Whether scheduling is handled through the Hue app rather than this interface
+- That schedules visible in the Hue app are created with create_app_schedule (preferred)
 - The types of schedules I can create (time-based, sunrise/sunset, etc.)
 - How to create routines or scenes that can be scheduled
 - Any limitations I should be aware of
@@ -1180,8 +1272,8 @@ if __name__ == "__main__":
     logging.getLogger("hue-mcp").setLevel(log_level)
 
     if args.sse:
-        print(f"Starting Philips Hue MCP Server on {args.host}:{args.port}")
-        print("Press Ctrl+C to stop the server")
+        print(f"Starting Philips Hue MCP Server on {args.host}:{args.port}", file=sys.stderr)
+        print("Press Ctrl+C to stop the server", file=sys.stderr)
 
         # Run the server using mcp.run() or manually with Uvicorn
         # mcp.run(host=args.host, port=args.port)  # Use this for direct execution
@@ -1194,7 +1286,7 @@ if __name__ == "__main__":
             log_level=args.log_level
         )
     else:
-        print("Starting Philips Hue MCP Server in stdio mode")
-        print("Press Ctrl+C to stop the server")
+        print("Starting Philips Hue MCP Server in stdio mode", file=sys.stderr)
+        print("Press Ctrl+C to stop the server", file=sys.stderr)
 
         mcp.run(transport='stdio')
