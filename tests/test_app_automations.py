@@ -121,3 +121,103 @@ def test_valid_automation_id_is_passed_through(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(aa, "v2", fake_v2)
     aa.set_enabled(SCENE_ID.upper(), True)
     assert calls == [("PUT", f"behavior_instance/{SCENE_ID}")]
+
+
+# --- editing ---------------------------------------------------------------------------------
+
+OWN_SCENE = "00000000-0000-0000-0000-0000000000d1"
+AUTO_ID = "00000000-0000-0000-0000-0000000000e1"
+
+
+class EditHome(FakeHome):
+    def __init__(self) -> None:  # noqa: D107
+        super().__init__()
+        self.scenes = {
+            SCENE_ID: {"id": SCENE_ID, "metadata": {"name": "Relax"}},
+            OWN_SCENE: {"id": OWN_SCENE, "metadata": {"name": "Bright", "appdata": aa.SCENE_APPDATA},
+                        "actions": [{"action": {"dimming": {"brightness": 100.0},
+                                                "color_temperature": {"mirek": 370}}}]},
+        }
+
+
+def own_schedule(**when: Any) -> dict[str, Any]:
+    """A schedule as the Hue app stores it: all lights, own scene, daily 16:13–22:43, 45 min random."""
+    return {
+        "id": AUTO_ID, "script_id": aa.SCHEDULE_SCRIPT_ID, "enabled": True,
+        "metadata": {"name": "Away mode"},
+        "configuration": {
+            "where": [{"group": {"rid": HOME_ID, "rtype": "bridge_home"}}],
+            "what": [{"group": {"rid": HOME_ID, "rtype": "bridge_home"},
+                      "recall": {"rid": OWN_SCENE, "rtype": "scene"}}],
+            "when_extended": {
+                "start_at": {"time_point": {"type": "time", "time": {"hour": 16, "minute": 13}}},
+                "end_at": {"time_point": {"type": "time", "time": {"hour": 22, "minute": 43}}},
+                "recurrence_days": list(aa.DAYS),
+                "randomization": {"minutes": 45},
+                "future_key": "kept",
+                **when,
+            },
+            "unknown_setting": {"kept": True},
+        },
+    }
+
+
+def test_schedule_settings_reads_the_app_format() -> None:
+    s = aa.schedule_settings(own_schedule(), EditHome())
+    assert s == {
+        "name": "Away mode", "start_time": "16:13", "end_time": "22:43", "days": list(aa.DAYS),
+        "target": "all", "action": "on", "brightness_percent": 100.0, "color_temperature": 2700,
+        "scene": None, "randomize_minutes": 45,
+    }
+
+
+def test_schedule_settings_rejects_what_it_cannot_edit() -> None:
+    sun = own_schedule(start_at={"time_point": {"type": "sunset", "offset": {"minutes": 0}}})
+    assert aa.schedule_settings(sun, EditHome()) is None
+    assert aa.schedule_settings({**own_schedule(), "script_id": "other"}, EditHome()) is None
+    with pytest.raises(ValueError, match="Hue app"):
+        aa.build_update(sun, EditHome(), {"name": "x"})
+
+
+def test_merge_settings_partial_changes() -> None:
+    cur = aa.schedule_settings(own_schedule(), EditHome())
+    assert cur is not None
+    m = aa.merge_settings(cur, {"end_time": "", "days": [], "name": None})
+    assert m["end_time"] is None and m["days"] == [] and m["name"] == "Away mode"
+    assert aa.merge_settings(cur, {"scene": SCENE_ID})["action"] == "scene"
+    with pytest.raises(ValueError):
+        aa.merge_settings(cur, {"colour": "red"})
+
+
+def test_rename_keeps_scene_and_unknown_keys() -> None:
+    made: list[Any] = []
+    body = aa.build_update(own_schedule(), EditHome(), {"name": "Holiday", "end_time": "23:15"},
+                           make_scene=lambda *a, **k: made.append(a) or "new")
+    cfg = body["configuration"]
+    assert made == [], "same lights, brightness and colour: the schedule's scene is reused"
+    assert body["metadata"]["name"] == "Holiday"
+    assert cfg["what"][0]["recall"]["rid"] == OWN_SCENE
+    assert cfg["when_extended"]["end_at"]["time_point"]["time"] == {"hour": 23, "minute": 15}
+    assert cfg["when_extended"]["randomization"] == {"minutes": 45}
+    assert cfg["when_extended"]["future_key"] == "kept"
+    assert cfg["unknown_setting"] == {"kept": True}
+
+
+def test_new_brightness_makes_a_new_scene_and_replace_uses_the_whole_form() -> None:
+    made: list[Any] = []
+
+    def make(group, light_ids, brightness, kelvin, **kw):  # type: ignore[no-untyped-def]
+        made.append((brightness, kelvin))
+        return "new"
+
+    body = aa.build_update(own_schedule(), EditHome(), {"brightness_percent": 40}, make_scene=make)
+    assert made == [(40, 2700)] and body["configuration"]["what"][0]["recall"]["rid"] == "new"
+
+    form = {"name": "Once", "start_time": "18:00", "end_time": None, "days": [], "target": ROOM_ID,
+            "action": "scene", "brightness_percent": None, "color_temperature": None, "scene": SCENE_ID,
+            "randomize_minutes": 0}
+    cfg = aa.build_update(own_schedule(), EditHome(), form, replace=True, make_scene=make)["configuration"]
+    assert cfg["where"] == [{"group": {"rid": ROOM_ID, "rtype": "room"}}]
+    assert cfg["what"][0]["recall"]["rid"] == SCENE_ID
+    when = cfg["when_extended"]
+    assert "end_at" not in when and "recurrence_days" not in when and "randomization" not in when

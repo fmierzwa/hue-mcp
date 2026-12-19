@@ -39,6 +39,8 @@ STATIC_FILES = {
     "/app.css": "text/css; charset=utf-8",
     "/app.js": "text/javascript; charset=utf-8",
     "/icon.svg": "image/svg+xml",
+    "/theme.js": "text/javascript; charset=utf-8",
+    **{f"/locales/{code}.js": "text/javascript; charset=utf-8" for code in ("en", "de", "es", "fr", "pt", "it", "zh", "ja", "ru", "ar")},
 }
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -60,7 +62,12 @@ MAX_BODY = 64 * 1024
 
 
 class BadRequest(ValueError):
-    """The request is invalid; the message is shown to the user."""
+    """The request is invalid. The page shows its translation of `code` (English message as fallback)."""
+
+    def __init__(self, code: str, message: str, **params: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params = params
 
 
 class NotFound(LookupError):
@@ -71,14 +78,14 @@ class NotFound(LookupError):
 
 def _uuid(value: Any) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
-        raise BadRequest("Ungültige ID.")
+        raise BadRequest("invalid_id", "Invalid ID.")
     return value
 
 
 def _number(body: dict[str, Any], key: str, lo: float, hi: float) -> float:
     value = body.get(key)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
-        raise BadRequest(f"'{key}' muss eine Zahl zwischen {lo:g} und {hi:g} sein.")
+        raise BadRequest("number_range", f"'{key}' must be a number between {lo:g} and {hi:g}.", key=key, lo=f"{lo:g}", hi=f"{hi:g}")
     return float(value)
 
 
@@ -87,7 +94,7 @@ def light_state_body(body: dict[str, Any], *, group: bool) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if "on" in body:
         if not isinstance(body["on"], bool):
-            raise BadRequest("'on' muss true oder false sein.")
+            raise BadRequest("on_bool", "'on' must be true or false.")
         out["on"] = {"on": body["on"]}
     if "brightness" in body:
         out["dimming"] = {"brightness": round(_number(body, "brightness", 1, 100), 1)}
@@ -96,10 +103,10 @@ def light_state_body(body: dict[str, Any], *, group: bool) -> dict[str, Any]:
     if not group and "xy" in body:
         xy = body["xy"]
         if not isinstance(xy, dict):
-            raise BadRequest("'xy' muss {x, y} enthalten.")
+            raise BadRequest("xy_format", "'xy' must contain {x, y}.")
         out["color"] = {"xy": {"x": round(_number(xy, "x", 0, 1), 4), "y": round(_number(xy, "y", 0, 1), 4)}}
     if not out:
-        raise BadRequest("Keine Änderung angegeben.")
+        raise BadRequest("no_change", "No change given.")
     if "on" not in out and any(k in out for k in ("dimming", "color_temperature", "color")):
         out["on"] = {"on": True}  # changing the light turns it on, like the Hue app
     return out
@@ -109,18 +116,18 @@ def schedule_args(body: dict[str, Any]) -> dict[str, Any]:
     """Validate the 'new lighting schedule' form."""
     name = body.get("name")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 32:
-        raise BadRequest("Gib einen Namen mit höchstens 32 Zeichen ein.")
+        raise BadRequest("name_length", "Enter a name with at most 32 characters.")
     if any(ord(c) < 32 for c in name):
-        raise BadRequest("Der Name enthält ungültige Zeichen.")
+        raise BadRequest("name_chars", "The name contains invalid characters.")
     start = body.get("start_time")
     if not isinstance(start, str) or not TIME_RE.fullmatch(start):
-        raise BadRequest("Gib eine Startzeit im Format HH:MM ein.")
+        raise BadRequest("start_time", "Enter a start time as HH:MM.")
     end = body.get("end_time") or None
     if end is not None and (not isinstance(end, str) or not TIME_RE.fullmatch(end)):
-        raise BadRequest("Gib die Endzeit im Format HH:MM ein.")
+        raise BadRequest("end_time", "Enter the end time as HH:MM.")
     days = body.get("days") or []
     if not isinstance(days, list) or any(d not in automations.DAYS for d in days):
-        raise BadRequest("Ungültige Wochentage.")
+        raise BadRequest("days", "Invalid weekdays.")
     target = body.get("target") or "all"
     if target != "all":
         target = _uuid(target)
@@ -141,10 +148,10 @@ def schedule_args(body: dict[str, Any]) -> dict[str, Any]:
         args["action"] = "scene"
         args["scene"] = _uuid(body.get("scene"))
     else:
-        raise BadRequest("Wähle Weißlicht oder eine Szene.")
+        raise BadRequest("light_mode", "Choose white light or a scene.")
     randomize = body.get("randomize_minutes") or 0
     if isinstance(randomize, bool) or not isinstance(randomize, int) or not 0 <= randomize <= 120:
-        raise BadRequest("Die Zufallszeit muss zwischen 0 und 120 Minuten liegen.")
+        raise BadRequest("randomize", "The random window must be between 0 and 120 minutes.")
     args["randomize_minutes"] = randomize or None
     return args
 
@@ -274,6 +281,15 @@ def build_model(resources: list[dict[str, Any]], bridge_config: dict[str, Any] |
             summary["schedule"] = inst.get("script_id") == automations.SCHEDULE_SCRIPT_ID and "start" in summary
             randomization = (((inst.get("configuration") or {}).get("when_extended") or {}).get("randomization") or {})
             summary["randomize_minutes"] = randomization.get("minutes")
+            settings = automations.schedule_settings(inst, home_index) if summary["schedule"] else None
+            summary["edit"] = None
+            if settings and settings["action"] in ("on", "scene"):
+                summary["edit"] = {
+                    "name": settings["name"], "start_time": settings["start_time"], "end_time": settings["end_time"],
+                    "days": settings["days"], "target": settings["target"], "action": settings["action"],
+                    "brightness": settings["brightness_percent"], "kelvin": settings["color_temperature"],
+                    "scene": settings["scene"], "randomize_minutes": settings["randomize_minutes"],
+                }
             autos.append(summary)
     autos.sort(key=lambda a: (a.get("start") or "99", (a.get("name") or "").lower()))
 
@@ -337,6 +353,9 @@ class CloudBackend:
 
     def create_schedule(self, **kwargs: Any) -> dict[str, Any]:
         return automations.create_schedule(**kwargs)
+
+    def update_schedule(self, automation_id: str, **kwargs: Any) -> dict[str, Any]:
+        return automations.update_schedule(automation_id, replace=True, **kwargs)
 
     def set_automation_enabled(self, automation_id: str, enabled: bool) -> Any:
         return automations.set_enabled(automation_id, enabled)
@@ -431,19 +450,19 @@ def demo_resources() -> list[dict[str, Any]]:
         })
         return sid
 
-    floor = light("floor", "Stehlampe", "floor_shade", True, 72, xy={"x": 0.5267, "y": 0.4133})
-    ceiling = light("ceiling", "Deckenleuchte", "ceiling_round", True, 60, mirek=370, color=False)
-    reading = light("reading", "Leselicht", "table_shade", False, 40, xy={"x": 0.2151, "y": 0.1172})
-    counter = light("counter", "Arbeitsplatte", "under_cabinet", True, 100, color=False, ct=False)
-    left = light("left", "Nachttisch links", "table_round", False, 30, xy={"x": 0.6, "y": 0.32})
-    right = light("right", "Nachttisch rechts", "table_round", False, 30, xy={"x": 0.6, "y": 0.32})
-    desk = light("desk", "Schreibtischlampe", "desk_lamp", True, 85, mirek=233, color=False, connected=False)
+    floor = light("floor", "Floor lamp", "floor_shade", True, 72, xy={"x": 0.5267, "y": 0.4133})
+    ceiling = light("ceiling", "Ceiling light", "ceiling_round", True, 60, mirek=370, color=False)
+    reading = light("reading", "Reading light", "table_shade", False, 40, xy={"x": 0.2151, "y": 0.1172})
+    counter = light("counter", "Worktop", "under_cabinet", True, 100, color=False, ct=False)
+    left = light("left", "Bedside left", "table_round", False, 30, xy={"x": 0.6, "y": 0.32})
+    right = light("right", "Bedside right", "table_round", False, 30, xy={"x": 0.6, "y": 0.32})
+    desk = light("desk", "Desk lamp", "desk_lamp", True, 85, mirek=233, color=False, connected=False)
 
-    living = group("room", "living", "Wohnzimmer", "living_room", [dev("floor"), dev("ceiling"), dev("reading")])
-    kitchen = group("room", "kitchen", "Küche", "kitchen", [dev("counter")])
-    bedroom = group("room", "bedroom", "Schlafzimmer", "bedroom", [dev("left"), dev("right")])
-    office = group("room", "office", "Arbeitszimmer unterm Dach mit Blick auf den Hof", "office", [dev("desk")])
-    group("zone", "ground", "Erdgeschoss", "downstairs", [
+    living = group("room", "living", "Living room", "living_room", [dev("floor"), dev("ceiling"), dev("reading")])
+    kitchen = group("room", "kitchen", "Kitchen", "kitchen", [dev("counter")])
+    bedroom = group("room", "bedroom", "Bedroom", "bedroom", [dev("left"), dev("right")])
+    office = group("room", "office", "Study under the roof with a view of the courtyard", "office", [dev("desk")])
+    group("zone", "ground", "Ground floor", "downstairs", [
         {"rid": floor, "rtype": "light"}, {"rid": ceiling, "rtype": "light"}, {"rid": counter, "rtype": "light"},
     ])
 
@@ -456,15 +475,15 @@ def demo_resources() -> list[dict[str, Any]]:
 
     warm = {"color_temperature": {"mirek": 447}, "dimming": {"brightness": 56}}
     cool = {"color_temperature": {"mirek": 233}, "dimming": {"brightness": 100}}
-    scene("relax", "Entspannen", living, "room", [(floor, warm), (ceiling, warm), (reading, warm)])
-    scene("focus", "Konzentrieren", living, "room", [(floor, cool), (ceiling, cool), (reading, cool)])
-    scene("savanna", "Savanne bei Sonnenuntergang", living, "room", [
+    scene("relax", "Relax", living, "room", [(floor, warm), (ceiling, warm), (reading, warm)])
+    scene("focus", "Concentrate", living, "room", [(floor, cool), (ceiling, cool), (reading, cool)])
+    scene("savanna", "Savanna sunset", living, "room", [
         (floor, {"color": {"xy": {"x": 0.5797, "y": 0.3825}}, "dimming": {"brightness": 80}}),
         (ceiling, {"color_temperature": {"mirek": 454}, "dimming": {"brightness": 60}}),
         (reading, {"color": {"xy": {"x": 0.4934, "y": 0.3369}}, "dimming": {"brightness": 70}}),
     ])
-    scene("cooking", "Kochen", kitchen, "room", [(counter, {"dimming": {"brightness": 100}})])
-    night = scene("night", "Nachtlicht", bedroom, "room", [
+    scene("cooking", "Cooking", kitchen, "room", [(counter, {"dimming": {"brightness": 100}})])
+    night = scene("night", "Nightlight", bedroom, "room", [
         (left, {"color": {"xy": {"x": 0.6, "y": 0.32}}, "dimming": {"brightness": 5}}),
         (right, {"color": {"xy": {"x": 0.6, "y": 0.32}}, "dimming": {"brightness": 5}}),
     ])
@@ -482,7 +501,7 @@ def demo_resources() -> list[dict[str, Any]]:
 
     res.append({
         "id": _demo_id("auto/xmas"), "type": "behavior_instance", "script_id": automations.SCHEDULE_SCRIPT_ID,
-        "enabled": True, "status": "running", "metadata": {"name": "Weihnachten Einbruchschutz"},
+        "enabled": True, "status": "running", "metadata": {"name": "Christmas away mode"},
         "configuration": {
             "where": [{"group": {"rid": home_id, "rtype": "bridge_home"}}],
             "when_extended": {"start_at": tp("16:13"), "end_at": tp("22:43"), "recurrence_days": automations.DAYS,
@@ -492,7 +511,7 @@ def demo_resources() -> list[dict[str, Any]]:
     })
     res.append({
         "id": _demo_id("auto/wake"), "type": "behavior_instance", "script_id": automations.SCHEDULE_SCRIPT_ID,
-        "enabled": False, "status": "disabled", "metadata": {"name": "Nachtlicht unter der Woche"},
+        "enabled": False, "status": "disabled", "metadata": {"name": "Weeknight nightlight"},
         "configuration": {
             "where": [{"group": {"rid": bedroom, "rtype": "room"}}],
             "when_extended": {"start_at": tp("22:30"), "end_at": tp("23:15"),
@@ -502,7 +521,7 @@ def demo_resources() -> list[dict[str, Any]]:
     })
     res.append({
         "id": _demo_id("auto/ai"), "type": "behavior_instance", "script_id": ai_script, "enabled": True,
-        "status": "running", "metadata": {"name": "Feiertags-Lichtplan"}, "configuration": {"session": "demo"},
+        "status": "running", "metadata": {"name": "Holiday light plan"}, "configuration": {"session": "demo"},
     })
 
     bridge_device = _demo_id("device/bridge")
@@ -609,26 +628,46 @@ class DemoBackend:
             _sync_demo_groups(self.res)
         return {"data": [{"rid": rid, "rtype": rtype}]}
 
+    def _make_scene(self, group: dict[str, str], light_ids: list[str], brightness: float, kelvin: int,
+                    name: str = "Bright") -> str:
+        sid = str(uuid.uuid4())
+        action = {"on": {"on": True}, "dimming": {"brightness": float(brightness)},
+                  "color_temperature": {"mirek": max(153, min(500, round(1_000_000 / kelvin)))}}
+        self.res.append({
+            "id": sid, "type": "scene", "group": group, "status": {"active": "inactive"},
+            "metadata": {"name": name, "appdata": automations.SCENE_APPDATA},
+            "actions": [{"target": {"rid": lid, "rtype": "light"}, "action": copy.deepcopy(action)}
+                        for lid in light_ids],
+            "palette": {"color_temperature": [{"color_temperature": action["color_temperature"],
+                                               "dimming": action["dimming"]}]},
+        })
+        return sid
+
+    def _drop_our_scenes(self, scene_ids: set[str]) -> None:
+        self.res = [r for r in self.res if not (
+            r["type"] == "scene" and r["id"] in scene_ids
+            and (r.get("metadata") or {}).get("appdata") == automations.SCENE_APPDATA)]
+
+    def update_schedule(self, automation_id: str, **kwargs: Any) -> dict[str, Any]:
+        with self.lock:
+            inst = self._get(automation_id, "behavior_instance")
+            before = len(self.res)
+            try:
+                body = automations.build_update(inst, automations.Home(self.res), kwargs, replace=True,
+                                                make_scene=self._make_scene)
+            except Exception:
+                del self.res[before:]
+                raise
+            old_scenes = set(automations._our_scene_ids(inst))
+            inst["metadata"] = body["metadata"]
+            inst["configuration"] = body["configuration"]
+            self._drop_our_scenes(old_scenes - set(automations._our_scene_ids(inst)))
+            return automations.summarize(inst, automations.Home(self.res), {automations.SCHEDULE_SCRIPT_ID: "Schedule"})
+
     def create_schedule(self, **kwargs: Any) -> dict[str, Any]:
         with self.lock:
             home = automations.Home(self.res)
-
-            def make_scene(group: dict[str, str], light_ids: list[str], brightness: float, kelvin: int,
-                           name: str = "Bright") -> str:
-                sid = str(uuid.uuid4())
-                action = {"on": {"on": True}, "dimming": {"brightness": float(brightness)},
-                          "color_temperature": {"mirek": max(153, min(500, round(1_000_000 / kelvin)))}}
-                self.res.append({
-                    "id": sid, "type": "scene", "group": group, "status": {"active": "inactive"},
-                    "metadata": {"name": name, "appdata": automations.SCENE_APPDATA},
-                    "actions": [{"target": {"rid": lid, "rtype": "light"}, "action": copy.deepcopy(action)}
-                                for lid in light_ids],
-                    "palette": {"color_temperature": [{"color_temperature": action["color_temperature"],
-                                                       "dimming": action["dimming"]}]},
-                })
-                return sid
-
-            payload = automations.build_schedule(home, **kwargs, make_scene=make_scene)
+            payload = automations.build_schedule(home, **kwargs, make_scene=self._make_scene)
             inst = {"id": str(uuid.uuid4()), "status": "running", **payload}
             self.res.append(inst)
             return automations.summarize(inst, automations.Home(self.res), {automations.SCHEDULE_SCRIPT_ID: "Schedule"})
@@ -643,10 +682,8 @@ class DemoBackend:
     def delete_automation(self, automation_id: str) -> Any:
         with self.lock:
             inst = self._get(automation_id, "behavior_instance")
-            scene_ids = set(automations._our_scene_ids(inst))
-            self.res = [r for r in self.res if r is not inst and not (
-                r["type"] == "scene" and r["id"] in scene_ids
-                and (r.get("metadata") or {}).get("appdata") == automations.SCENE_APPDATA)]
+            self.res = [r for r in self.res if r is not inst]
+            self._drop_our_scenes(set(automations._our_scene_ids(inst)))
         return {"data": [{"rid": automation_id}]}
 
     def access_status(self) -> dict[str, Any]:
@@ -659,10 +696,10 @@ class DemoBackend:
             self.access["client_secret_set"] = True
 
     def authorize_url(self, state: str) -> str:
-        raise BadRequest("Im Demo-Modus gibt es keine Hue-Anmeldung. Starte die Oberfläche ohne --demo.")
+        raise BadRequest("demo_login", "There is no Hue sign-in in demo mode. Start the web app without --demo.")
 
     def finish_login(self, code: str) -> None:
-        raise BadRequest("Im Demo-Modus gibt es keine Hue-Anmeldung.")
+        raise BadRequest("demo_login", "There is no Hue sign-in in demo mode. Start the web app without --demo.")
 
     def disconnect(self) -> None:
         self.access.update(signed_in=False, paired=False)
@@ -670,13 +707,14 @@ class DemoBackend:
 
 # --- application ------------------------------------------------------------------
 
-def _friendly_error(exc: Exception) -> str:
+def _friendly_error(exc: Exception) -> dict[str, Any]:
+    """Error for the page: a code it can translate, an English message, and parameters."""
     text = hue_remote.redact(str(exc))
     if "Token request failed" in text or "refresh_token" in text:
-        return "Die Anmeldung bei Hue ist abgelaufen. Melde dich unter Zugang neu an."
+        return {"code": "auth_expired", "error": "The Hue sign-in has expired. Sign in again under Settings."}
     if isinstance(exc, (OSError, TimeoutError)) or "urlopen" in text:
-        return "Die Hue Cloud ist gerade nicht erreichbar. Es wird gleich erneut versucht."
-    return f"Die Hue Cloud hat die Anfrage abgelehnt: {text}"
+        return {"code": "cloud_unreachable", "error": "The Hue Cloud cannot be reached right now. Trying again shortly."}
+    return {"code": "cloud_rejected", "error": f"The Hue Cloud rejected the request: {text}", "params": {"detail": text}}
 
 
 class App:
@@ -721,15 +759,15 @@ class App:
         with self.lock:
             expires = self.login_states.pop(state, 0)
         if expires < time.time():
-            result = {"ok": False, "message": "Die Anmeldung war abgelaufen oder ungültig. Starte sie bitte erneut."}
+            result = {"ok": False, "code": "login_expired", "message": "The sign-in had expired or was invalid. Please start it again."}
         elif error or not code:
-            result = {"ok": False, "message": "Hue hat die Anmeldung nicht freigegeben."}
+            result = {"ok": False, "code": "login_denied", "message": "Hue did not grant the sign-in."}
         else:
             try:
                 self.backend.finish_login(code)
-                result = {"ok": True, "message": "Angemeldet und mit der Bridge gekoppelt."}
+                result = {"ok": True, "code": "login_ok", "message": "Signed in and paired with the bridge."}
             except Exception as exc:
-                result = {"ok": False, "message": hue_remote.redact(str(exc))[:300]}
+                result = {"ok": False, "code": "login_failed", "message": hue_remote.redact(str(exc))[:300]}
         self.last_login = {**result, "at": time.time()}
 
     def dispatch(self, method: str, path: str, body: dict[str, Any]) -> Any:
@@ -747,10 +785,14 @@ class App:
         if route[:1] == ["automations"]:
             if method == "POST" and len(route) == 1:
                 return b.create_schedule(**schedule_args(body))
-            if method == "PUT" and len(route) == 2:
+            if method == "PUT" and len(route) == 2 and set(body) == {"enabled"}:
                 if not isinstance(body.get("enabled"), bool):
-                    raise BadRequest("'enabled' muss true oder false sein.")
+                    raise BadRequest("enabled_bool", "'enabled' must be true or false.")
                 return b.set_automation_enabled(_uuid(route[1]), body["enabled"])
+            if method == "PUT" and len(route) == 2:
+                args = schedule_args(body)
+                args.pop("enabled", None)
+                return b.update_schedule(_uuid(route[1]), **args)
             if method == "DELETE" and len(route) == 2:
                 return b.delete_automation(_uuid(route[1]))
         if route[:1] == ["access"]:
@@ -758,12 +800,12 @@ class App:
                 cid = body.get("client_id")
                 secret = body.get("client_secret") or None
                 if not isinstance(cid, str) or not CREDENTIAL_RE.fullmatch(cid.strip()):
-                    raise BadRequest("Die Client ID fehlt oder enthält Leerzeichen.")
+                    raise BadRequest("client_id", "The Client ID is missing or contains spaces.")
                 if secret is not None and (not isinstance(secret, str) or not CREDENTIAL_RE.fullmatch(secret.strip())):
-                    raise BadRequest("Das Client Secret enthält ungültige Zeichen.")
+                    raise BadRequest("client_secret_chars", "The Client Secret contains invalid characters.")
                 status = b.access_status()
                 if not secret and not status.get("client_secret_set"):
-                    raise BadRequest("Gib das Client Secret ein.")
+                    raise BadRequest("client_secret_missing", "Enter the Client Secret.")
                 b.save_app(cid.strip(), secret.strip() if secret else None)
                 changed = bool(status.get("client_id")) and status.get("client_id") != cid.strip()
                 return {"ok": True, "relogin": changed}
@@ -817,7 +859,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/callback":
             q = urllib.parse.parse_qs(url.query)
             self.app.complete_login(q.get("state", [""])[0], q.get("code", [""])[0], q.get("error", [""])[0])
-            self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/#zugang"})
+            self._send(303, b"", "text/plain; charset=utf-8", {"Location": "/#settings"})
         elif url.path == "/api/state":
             self._json(200, self.app.state())
         else:
@@ -834,44 +876,47 @@ class Handler(BaseHTTPRequestHandler):
 
     def _write(self, method: str) -> None:
         if not self._host_ok():
-            self._json(421, {"error": "Unbekannter Host."})
+            self._json(421, {"code": "bad_host", "error": "Unknown host."})
             return
         origin = self.headers.get("Origin")
         if origin and origin not in self.app.allowed_origins:
-            self._json(403, {"error": "Anfrage von einer fremden Seite abgelehnt."})
+            self._json(403, {"code": "foreign_origin", "error": "Request from another site rejected."})
             return
         if not secrets.compare_digest(self.headers.get("X-CSRF-Token", ""), self.app.csrf):
-            self._json(403, {"error": "Die Sitzung ist abgelaufen. Lade die Seite neu."})
+            self._json(403, {"code": "session_expired", "error": "The session has expired. Reload the page."})
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if not 0 <= length <= MAX_BODY:
-            self._json(413, {"error": "Anfrage zu groß."})
+            self._json(413, {"code": "too_large", "error": "Request too large."})
             return
         raw = self.rfile.read(length) if length else b""
         if raw and not self.headers.get("Content-Type", "").startswith("application/json"):
-            self._json(415, {"error": "Nur JSON wird angenommen."})
+            self._json(415, {"code": "json_only", "error": "Only JSON is accepted."})
             return
         try:
             body = json.loads(raw) if raw else {}
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            self._json(400, {"error": "Ungültiges JSON."})
+            self._json(400, {"code": "bad_json", "error": "Invalid JSON."})
             return
         try:
             result = self.app.dispatch(method, urllib.parse.urlsplit(self.path).path, body)
             self._json(200, result if result is not None else {"ok": True})
         except NotFound:
-            self._json(404, {"error": "Nicht gefunden."})
-        except ValueError as exc:  # BadRequest and validation errors from the automation module
-            self._json(400, {"error": hue_remote.redact(str(exc))})
+            self._json(404, {"code": "not_found", "error": "Not found."})
+        except BadRequest as exc:
+            self._json(400, {"code": exc.code, "error": str(exc), "params": exc.params})
+        except ValueError as exc:  # validation errors from the automation module (English)
+            self._json(400, {"code": "rejected", "error": hue_remote.redact(str(exc)),
+                             "params": {"detail": hue_remote.redact(str(exc))}})
         except Exception as exc:
             print("hue-web:", hue_remote.redact("".join(traceback.format_exception_only(type(exc), exc))).strip(),
                   file=sys.stderr)
-            self._json(502, {"error": _friendly_error(exc)})
+            self._json(502, _friendly_error(exc))
 
 
 def make_server(backend: Any, port: int) -> ThreadingHTTPServer:

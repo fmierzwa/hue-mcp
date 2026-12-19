@@ -5,14 +5,126 @@
 const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || "";
 const main = document.getElementById("main");
 const syncEl = document.getElementById("sync");
+const bridgeNameEl = document.getElementById("bridge-name");
+const connEl = document.getElementById("conn");
 const toastEl = document.getElementById("toast");
 const ambientEl = document.querySelector(".ambient");
 
-const VIEW_BY_HASH = { zuhause: "home", automationen: "automations", bridge: "bridge", zugang: "access" };
-const HASH_BY_VIEW = { home: "zuhause", automations: "automationen", bridge: "bridge", access: "zugang" };
+const VIEW_BY_HASH = {
+  home: "home", automations: "automations", bridge: "bridge", settings: "settings",
+  // older addresses, still accepted
+  zuhause: "home", automationen: "automations", zugang: "settings", access: "settings",
+};
+const HASH_BY_VIEW = { home: "home", automations: "automations", bridge: "bridge", settings: "settings" };
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
-const DAY_SHORT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const POLL_MS = 12000;
+
+/* --- language ------------------------------------------------------------------------ */
+
+const LOCALES = window.HUE_LOCALES || {};
+const LANGS = ["en", "de", "es", "fr", "pt", "it", "zh", "ja", "ru", "ar"].filter((l) => LOCALES[l]);
+const LOCALE_TAG = { en: "en-GB", de: "de-DE", es: "es-ES", fr: "fr-FR", pt: "pt-BR", it: "it-IT", zh: "zh-CN", ja: "ja-JP", ru: "ru-RU", ar: "ar" };
+const RTL = new Set(["ar"]);
+const LANG_KEY = "hue-mcp.lang";
+
+let lang = "en";
+let fmt = {};
+
+function storedLang() {
+  try { return localStorage.getItem(LANG_KEY); } catch { return null; }
+}
+
+function setLang(code, persist = false) {
+  lang = LOCALES[code] ? code : "en";
+  if (persist) { try { localStorage.setItem(LANG_KEY, lang); } catch { /* private mode */ } }
+  const tag = LOCALE_TAG[lang] || lang;
+  fmt = {
+    tag,
+    time: new Intl.DateTimeFormat(tag, { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    date: new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "short" }),
+    plural: new Intl.PluralRules(tag),
+    minutes: new Intl.NumberFormat(tag, { maximumFractionDigits: 1 }),
+    dayShort: DAYS.map((_, i) => new Intl.DateTimeFormat(tag, { weekday: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2024, 0, 1 + i)))),
+  };
+  document.documentElement.lang = tag;
+  document.documentElement.dir = RTL.has(lang) ? "rtl" : "ltr";
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", t(el.dataset.i18nAria));
+}
+
+function lookup(key) {
+  const own = LOCALES[lang]?.[key];
+  return own !== undefined ? own : LOCALES.en?.[key];
+}
+
+const fill = (text, params) => String(text).replace(/\{(\w+)\}/g, (m, k) => (params && k in params ? String(params[k]) : m));
+
+function t(key, params) {
+  const v = lookup(key);
+  if (v === undefined) return key;
+  if (typeof v === "object") return fill(v.other ?? Object.values(v)[0], params);
+  return fill(v, params);
+}
+
+/* Plural: picks the form for n, then fills {n} and the other placeholders. */
+function tn(key, n, params = {}) {
+  const v = lookup(key);
+  if (v === undefined) return key;
+  if (typeof v !== "object") return fill(v, { n, ...params });
+  const form = v[fmt.plural.select(n)] ?? v.other;
+  return fill(form, { n, ...params });
+}
+
+/* Server errors carry a code the page translates; the English message is the fallback. */
+function errorText(err) {
+  if (!err) return "";
+  if (typeof err === "string") return err;
+  if (err.code && lookup("error." + err.code) !== undefined) return t("error." + err.code, err.params || {});
+  return err.error || t("unavailable.unknown");
+}
+
+setLang(storedLang() || "en");
+
+/* --- theme: carmine, amber or slate; light, dark or as the system -------------------- */
+
+const THEMES = ["carmine", "amber", "slate"];
+const MODES = ["system", "light", "dark"];
+const THEME_KEY = "hue-mcp.theme";
+const MODE_KEY = "hue-mcp.mode";
+const systemLight = window.matchMedia("(prefers-color-scheme: light)");
+let OFF_SWATCH = "#321f1f";
+
+function store(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode */ } }
+
+/* Cards and swatches mix light colours into the page ground, so they follow the theme. */
+function readPalette() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  const toRgb = (h) => (/^#[0-9a-f]{6}$/i.test(h) ? hexToRgb(h) : null);
+  GROUND = toRgb(v("--ground")) || GROUND;
+  OFF_CARD = { "--card": v("--surface"), "--card-2": v("--surface"), "--card-glow": "transparent" };
+  OFF_SWATCH = v("--surface-3") || OFF_SWATCH;
+}
+
+function applyTheme(theme, pref, persist = false) {
+  const root = document.documentElement;
+  theme = THEMES.includes(theme) ? theme : "carmine";
+  pref = MODES.includes(pref) ? pref : "system";
+  root.dataset.theme = theme;
+  root.dataset.modePref = pref;
+  root.dataset.mode = pref === "system" ? (systemLight.matches ? "light" : "dark") : pref;
+  if (persist) { store(THEME_KEY, theme); store(MODE_KEY, pref); }
+  readPalette();
+}
+
+systemLight.addEventListener("change", () => {
+  if (document.documentElement.dataset.modePref === "system") {
+    applyTheme(document.documentElement.dataset.theme, "system");
+    if (S.data) render();
+  }
+});
+
+/* --- state ------------------------------------------------------------------------------ */
 
 const S = {
   view: "home",
@@ -22,6 +134,7 @@ const S = {
   syncedAt: null,
   room: null,
   confirm: null,
+  formOpen: false,
   pending: 0,
   lastLocal: 0,
   dragging: false,
@@ -31,8 +144,11 @@ const S = {
   busy: new Set(),
   form: defaultForm(),
   formError: null,
+  editId: null,
   access: { client_id: null, client_secret: "", error: null },
   firstLoad: true,
+  enter: new Set(),
+  entering: true,
 };
 
 function defaultForm() {
@@ -42,16 +158,22 @@ function defaultForm() {
   };
 }
 
+function formFromSchedule(e) {
+  return {
+    name: e.name || "", target: e.target || "all", start: e.start_time, useEnd: !!e.end_time, end: e.end_time || "23:00",
+    days: DAYS.filter((d) => (e.days || []).includes(d)), mode: e.action === "scene" ? "scene" : "on",
+    brightness: clamp(Math.round(e.brightness ?? 100), 1, 100), kelvin: clamp(Math.round((e.kelvin ?? 2700) / 50) * 50, 2000, 6500),
+    scene: e.scene || "", randomize: e.randomize_minutes || 0,
+  };
+}
+
 /* --- helpers ---------------------------------------------------------------------- */
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round = (v) => Math.round(Number(v) || 0);
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const toKelvin = (mirek) => Math.round(1e6 / mirek / 50) * 50;
 const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const timeFmt = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const dateFmt = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" });
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -61,14 +183,18 @@ async function api(method, path, body) {
   });
   let data = null;
   try { data = await res.json(); } catch { /* empty body */ }
-  if (!res.ok) throw new Error((data && data.error) || `Fehler ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data ? errorText(data) : t("error.http", { status: res.status }));
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
 /* --- colour: what the lights actually look like ------------------------------------ */
 
-const GROUND = [14, 13, 12];
-const LIGHT_INK = [244, 240, 234];
+let GROUND = [17, 11, 11];
+const LIGHT_INK = [247, 236, 233];
 const DARK_INK = [26, 19, 10];
 
 function xyToRgb(x, y) {
@@ -115,8 +241,25 @@ function rgbToXy([r, g, b]) {
 }
 
 const lightRgb = (l) => (l.mirek ? mirekToRgb(l.mirek) : l.xy && l.has_color ? xyToRgb(l.xy.x, l.xy.y) : mirekToRgb(370));
+
+/* Large surfaces take the light's hue, not its full saturation: a red lamp gives a muted
+   terracotta card, not signal red on black. Swatches keep the true colour. */
+function soften(c, maxSat = 0.6, maxLight = 0.42) {
+  const [r, g, b] = c.map((v) => v / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return c;
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const deg = h * 60;
+  if (deg >= 22 && deg <= 52) return c; // amber and warm white: the look of the app, keep it
+  const S = Math.min(s, maxSat), L = Math.min(l, maxLight);
+  const C = (1 - Math.abs(2 * L - 1)) * S, X = C * (1 - Math.abs((h % 2) - 1)), m = L - C / 2;
+  const [r1, g1, b1] = [[C, X, 0], [X, C, 0], [0, C, X], [0, X, C], [X, 0, C], [C, 0, X]][Math.floor(h) % 6];
+  return [r1, g1, b1].map((v) => Math.round((v + m) * 255));
+}
+const surfaceRgb = (l) => (l.mirek ? lightRgb(l) : soften(lightRgb(l)));
 const specRgb = (c) => (c.xy ? xyToRgb(c.xy.x, c.xy.y) : mirekToRgb(c.mirek || 370));
-const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const mix = (a, b, f) => a.map((v, i) => Math.round(v + (b[i] - v) * f));
 const rgb = (c, a) => (a === undefined ? `rgb(${c.join(" ")})` : `rgb(${c.join(" ")} / ${a})`);
 const hex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
 const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -134,10 +277,10 @@ function contrast(a, b) {
 function cardColors(g) {
   const on = memberLights(g).filter((l) => l.on && l.reachable);
   if (!g.on || !on.length) return null;
-  const cols = on.map(lightRgb);
-  const t = 0.42 + 0.5 * (clamp(g.brightness, 1, 100) / 100);
-  const c1 = mix(GROUND, cols[0], t);
-  const c2 = cols.length > 1 ? mix(GROUND, cols[cols.length - 1], t) : mix(GROUND, cols[0], t * 0.74);
+  const cols = on.map(surfaceRgb);
+  const f = 0.42 + 0.5 * (clamp(g.brightness, 1, 100) / 100);
+  const c1 = mix(GROUND, cols[0], f);
+  const c2 = cols.length > 1 ? mix(GROUND, cols[cols.length - 1], f) : mix(GROUND, cols[0], f * 0.74);
   const darkScore = Math.min(contrast(DARK_INK, c1), contrast(DARK_INK, c2));
   const lightScore = Math.min(contrast(LIGHT_INK, c1), contrast(LIGHT_INK, c2));
   const ink = darkScore >= lightScore ? DARK_INK : LIGHT_INK;
@@ -208,16 +351,16 @@ function deactivateScenes(lightIds) {
 
 const throttles = new Map();
 function throttled(key, fn, wait = 450) {
-  let t = throttles.get(key);
-  if (!t) { t = { last: 0, timer: null, fn: null }; throttles.set(key, t); }
-  t.fn = fn;
-  const remaining = wait - (Date.now() - t.last);
-  if (remaining <= 0 && !t.timer) { t.last = Date.now(); fn(); }
-  else if (!t.timer) t.timer = setTimeout(() => { t.last = Date.now(); t.timer = null; t.fn(); }, Math.max(remaining, 0));
+  let th = throttles.get(key);
+  if (!th) { th = { last: 0, timer: null, fn: null }; throttles.set(key, th); }
+  th.fn = fn;
+  const remaining = wait - (Date.now() - th.last);
+  if (remaining <= 0 && !th.timer) { th.last = Date.now(); fn(); }
+  else if (!th.timer) th.timer = setTimeout(() => { th.last = Date.now(); th.timer = null; th.fn(); }, Math.max(remaining, 0));
 }
 function flush(key) {
-  const t = throttles.get(key);
-  if (t?.timer) { clearTimeout(t.timer); t.timer = null; t.last = Date.now(); t.fn(); }
+  const th = throttles.get(key);
+  if (th?.timer) { clearTimeout(th.timer); th.timer = null; th.last = Date.now(); th.fn(); }
 }
 
 async function send(method, path, body, key) {
@@ -265,10 +408,10 @@ async function refresh() {
     }
     if (S.firstLoad) {
       S.firstLoad = false;
-      if (!d.ready && !location.hash) { location.replace("#zugang"); S.view = "access"; }
+      if (!d.ready && !location.hash) { location.replace("#settings"); S.view = "settings"; }
     }
   } catch {
-    S.error = "Die Seite erreicht ihren lokalen Server nicht. Läuft hue_web.py noch?";
+    S.error = { code: "local" };
   } finally {
     S.refreshing = false;
   }
@@ -300,6 +443,16 @@ function render() {
   const selection = key && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
   main.innerHTML = renderView();
   paint();
+  if (S.entering && S.data) {
+    S.entering = false;
+    main.classList.remove("is-entering");
+    void main.offsetWidth;
+    main.classList.add("is-entering");
+    clearTimeout(render.enterTimer);
+    render.enterTimer = setTimeout(() => main.classList.remove("is-entering"), 900);
+  }
+  for (const sel of S.enter) main.querySelector(sel)?.classList.add(sel.startsWith(".scene") ? "just-active" : "enter");
+  S.enter.clear();
   if (key) {
     const el = main.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (el) {
@@ -313,10 +466,10 @@ function render() {
 
 function renderView() {
   if (!S.data) return main.innerHTML;
-  if (S.view === "access") return viewAccess();
+  if (S.view === "settings") return viewSettings();
   if (!S.data.ready) return viewNotConnected();
   if (!S.model) return viewUnavailable();
-  const banner = S.error ? `<div class="notice is-error banner" role="alert">${icon("alert")}<div><p>${esc(S.error)}</p><p>Angezeigt wird der Stand von ${S.syncedAt ? timeFmt.format(S.syncedAt) : "vorhin"}.</p></div><button type="button" class="btn btn-sm" data-act="retry">Erneut versuchen</button></div>` : "";
+  const banner = S.error ? `<div class="notice is-error banner" role="alert">${icon("alert")}<div><p>${esc(errorText(S.error))}</p><p>${esc(t("banner.stale", { time: S.syncedAt ? fmt.time.format(S.syncedAt) : t("common.earlier") }))}</p></div><button type="button" class="btn btn-sm" data-act="retry">${esc(t("common.retry"))}</button></div>` : "";
   const views = { home: viewHome, automations: viewAutomations, bridge: viewBridge };
   return banner + (views[S.view] || viewHome)(S.model);
 }
@@ -330,17 +483,15 @@ function emptyState(title, text, action = "") {
 }
 
 function viewNotConnected() {
-  const titles = { home: "Zuhause", automations: "Automationen", bridge: "Bridge" };
-  return `<header class="page-head"><div><h1>${titles[S.view] || "Zuhause"}</h1></div></header>
-    ${emptyState("Noch nicht mit Hue verbunden",
-      "Damit du hier deine Lichter siehst, braucht die Oberfläche einmalig deine Hue-Entwickler-App und eine Anmeldung bei Hue.",
-      `<a class="btn btn-primary" href="#zugang">${icon("key")}Zugang einrichten</a>`)}`;
+  return `<header class="page-head"><div><h1>${esc(t("nav." + S.view))}</h1></div></header>
+    ${emptyState(t("notConnected.title"), t("notConnected.text"),
+      `<a class="btn btn-primary" href="#settings">${icon("key")}${esc(t("notConnected.action"))}</a>`)}`;
 }
 
 function viewUnavailable() {
-  return `<header class="page-head"><div><h1>Keine Verbindung</h1></div></header>
-    ${emptyState("Die Hue Cloud antwortet gerade nicht", S.error || "Unbekannter Fehler.",
-      `<button type="button" class="btn" data-act="retry">Erneut versuchen</button>`)}`;
+  return `<header class="page-head"><div><h1>${esc(t("unavailable.heading"))}</h1></div></header>
+    ${emptyState(t("unavailable.title"), S.error ? errorText(S.error) : t("unavailable.unknown"),
+      `<button type="button" class="btn" data-act="retry">${esc(t("common.retry"))}</button>`)}`;
 }
 
 /* Home ------------------------------------------------------------------------------ */
@@ -350,13 +501,14 @@ function roomMeta(g) {
   const reachable = lights.filter((l) => l.reachable);
   const on = reachable.filter((l) => l.on);
   const offline = lights.length - reachable.length;
+  const pct = round(g.brightness);
   let text;
-  if (!lights.length) text = "Keine Lichter";
-  else if (!on.length) text = lights.length === 1 ? "Aus" : `Aus · ${plural(lights.length, "Licht", "Lichter")}`;
-  else if (lights.length === 1) text = `An · ${round(g.brightness)} %`;
-  else if (on.length === reachable.length) text = `Alle an · ${round(g.brightness)} %`;
-  else text = `${on.length} von ${reachable.length} an · ${round(g.brightness)} %`;
-  return offline ? `${text} · ${offline} nicht erreichbar` : text;
+  if (!lights.length) text = t("room.noLights");
+  else if (!on.length) text = lights.length === 1 ? t("room.off") : t("room.offCount", { lights: tn("count.lights", lights.length) });
+  else if (lights.length === 1) text = t("room.on", { pct });
+  else if (on.length === reachable.length) text = t("room.allOn", { pct });
+  else text = t("room.someOn", { on: on.length, total: reachable.length, pct });
+  return offline ? `${text} · ${tn("room.offline", offline)}` : text;
 }
 
 function roomCard(g) {
@@ -370,31 +522,37 @@ function roomCard(g) {
         <span class="room-name">${esc(g.name)}</span>
         <span class="room-meta">${esc(roomMeta(g))}</span>
       </button>
-      ${g.grouped_light && lights.length ? switchHtml({ act: "group-toggle", id: g.grouped_light, checked: g.on, label: `${g.name} ein- oder ausschalten`, key: `gt-${g.id}` }) : ""}
+      ${g.grouped_light && lights.length ? switchHtml({ act: "group-toggle", id: g.grouped_light, checked: g.on, label: t("room.toggle", { name: g.name }), key: `gt-${g.id}` }) : ""}
     </div>
-    ${dimmable ? `<input type="range" class="level" min="1" max="100" step="1" value="${value}" data-act="group-bri" data-id="${g.grouped_light}" data-key="gb-${g.id}" aria-label="Helligkeit ${esc(g.name)}" aria-valuetext="${g.on ? `${value} %` : "aus"}">` : ""}
+    ${dimmable ? `<div class="level-row"><input type="range" class="level" min="1" max="100" step="1" value="${value}" data-act="group-bri" data-id="${g.grouped_light}" data-key="gb-${g.id}" aria-label="${esc(t("room.brightness", { name: g.name }))}" aria-valuetext="${g.on ? `${value} %` : esc(t("room.offValue"))}">
+      ${numField({ act: "group-num", id: g.grouped_light, value: g.on ? value : 0, label: t("room.brightness", { name: g.name }), key: `gn-${g.id}` })}</div>` : ""}
   </article>`;
 }
 
 function sceneButton(s) {
-  const note = s.active ? "Aktiv" : s.schedule_scene ? "Für einen Zeitplan" : "";
+  const note = s.active ? t("scene.active") : s.schedule_scene ? t("scene.forSchedule") : "";
   return `<button type="button" class="scene ${s.active ? "is-active" : ""}" data-act="recall-scene" data-id="${s.id}" data-key="sc-${s.id}" data-paint="scene:${s.id}" aria-pressed="${s.active}" ${S.busy.has("sc-" + s.id) ? 'aria-busy="true"' : ""}>
     <span class="scene-swatch" aria-hidden="true"></span>
-    <span class="scene-text"><span class="scene-name">${esc(s.name)}</span>${note ? `<span class="scene-note">${note}</span>` : ""}</span>
+    <span class="scene-text"><span class="scene-name">${esc(s.name)}</span>${note ? `<span class="scene-note">${esc(note)}</span>` : ""}</span>
   </button>`;
 }
 
 function lightStatus(l) {
-  if (!l.reachable) return "Nicht erreichbar";
-  if (!l.on) return "Aus";
-  const parts = [l.dimmable ? `${round(l.brightness)} %` : "An"];
+  if (!l.reachable) return t("light.unreachable");
+  if (!l.on) return t("light.off");
+  const parts = [l.dimmable ? `${round(l.brightness)} %` : t("light.on")];
   if (l.mirek) parts.push(`${toKelvin(l.mirek)} K`);
-  else if (l.has_color && l.xy) parts.push("Farbe");
+  else if (l.has_color && l.xy) parts.push(t("light.color"));
   return parts.join(" · ");
 }
 
 function control(label, input, output = "") {
-  return `<label class="ctl"><span>${label}</span>${input}<output>${output}</output></label>`;
+  return `<div class="ctl"><span>${esc(label)}</span>${input}${output.startsWith("<") ? output : `<output>${output}</output>`}</div>`;
+}
+
+/* Exact value next to a slider. 0 switches off where the slider itself stops at 1. */
+function numField({ act, id, value, min = 0, label, key }) {
+  return `<span class="num-field"><input class="num-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" spellcheck="false" min="${min}" max="100" role="spinbutton" aria-valuemin="${min}" aria-valuemax="100" aria-valuenow="${value}" value="${value}" data-act="${act}" data-id="${esc(id)}" data-key="${esc(key)}" aria-label="${esc(label)}">%</span>`;
 }
 
 function lightRow(l) {
@@ -402,19 +560,19 @@ function lightRow(l) {
   let controls = "";
   if (l.reachable) {
     if (l.dimmable) {
-      controls += control("Helligkeit",
-        `<input type="range" min="1" max="100" step="1" value="${clamp(round(l.brightness), 1, 100)}" data-act="light-bri" data-id="${l.id}" data-key="lb-${l.id}" aria-label="Helligkeit ${esc(l.name)}">`,
-        `${round(l.brightness)} %`);
+      controls += control(t("light.brightness"),
+        `<input type="range" min="1" max="100" step="1" value="${clamp(round(l.brightness), 1, 100)}" data-act="light-bri" data-id="${l.id}" data-key="lb-${l.id}" aria-label="${esc(t("light.brightnessAria", { name: l.name }))}">`,
+        numField({ act: "light-num", id: l.id, value: l.on ? clamp(round(l.brightness), 1, 100) : 0, label: t("light.brightnessAria", { name: l.name }), key: `ln-${l.id}` }));
     }
     if (l.ct) {
       const lo = toKelvin(l.ct.max), hi = toKelvin(l.ct.min);
-      controls += control("Weißton",
-        `<input type="range" class="ct" min="${lo}" max="${hi}" step="50" value="${kelvin ?? 2700}" data-act="light-ct" data-id="${l.id}" data-key="lc-${l.id}" aria-label="Weißton ${esc(l.name)} in Kelvin">`,
+      controls += control(t("light.white"),
+        `<input type="range" class="ct" min="${lo}" max="${hi}" step="50" value="${kelvin ?? 2700}" data-act="light-ct" data-id="${l.id}" data-key="lc-${l.id}" aria-label="${esc(t("light.whiteAria", { name: l.name }))}">`,
         kelvin ? `${kelvin} K` : "–");
     }
     if (l.has_color) {
-      controls += control("Farbe",
-        `<input type="color" value="${hex(lightRgb(l))}" data-act="light-color" data-id="${l.id}" data-key="lx-${l.id}" aria-label="Farbe ${esc(l.name)}">`);
+      controls += control(t("light.color"),
+        `<input type="color" value="${hex(lightRgb(l))}" data-act="light-color" data-id="${l.id}" data-key="lx-${l.id}" aria-label="${esc(t("light.colorAria", { name: l.name }))}">`);
     }
   }
   return `<li class="light ${l.on ? "is-on" : "is-off"} ${l.reachable ? "" : "is-offline"}" data-paint="light:${l.id}">
@@ -422,9 +580,9 @@ function lightRow(l) {
       <span class="light-swatch" aria-hidden="true"></span>
       <div class="light-name">
         <strong>${esc(l.name)}</strong>
-        ${l.reachable ? `<span class="meta" data-status>${esc(lightStatus(l))}</span>` : `<span class="badge">${icon("alert")}Nicht erreichbar. Strom oder Wandschalter prüfen.</span>`}
+        ${l.reachable ? `<span class="meta" data-status>${esc(lightStatus(l))}</span>` : `<span class="badge">${icon("alert")}${esc(t("light.unreachableHint"))}</span>`}
       </div>
-      ${switchHtml({ act: "light-toggle", id: l.id, checked: l.on && l.reachable, label: `${l.name} ein- oder ausschalten`, key: `lt-${l.id}`, disabled: !l.reachable })}
+      ${switchHtml({ act: "light-toggle", id: l.id, checked: l.on && l.reachable, label: t("light.toggle", { name: l.name }), key: `lt-${l.id}`, disabled: !l.reachable })}
     </div>
     ${controls ? `<div class="light-controls">${controls}</div>` : ""}
   </li>`;
@@ -436,13 +594,13 @@ function roomDetail(g) {
   const scenes = g.scenes.map(sceneById).filter(Boolean);
   return `<div class="detail-head"><div>
       <h2 id="detail-title">${esc(g.name)}</h2>
-      <p class="meta">${g.type === "zone" ? "Zone" : "Raum"} · ${plural(lights.length, "Licht", "Lichter")}</p>
+      <p class="meta">${esc(t(g.type === "zone" ? "room.zone" : "room.room"))} · ${esc(tn("count.lights", lights.length))}</p>
     </div></div>
-    <h3 class="section-title">Szenen</h3>
+    <h3 class="section-title">${esc(t("detail.scenes"))}</h3>
     ${scenes.length ? `<div class="scenes">${scenes.map(sceneButton).join("")}</div>`
-      : `<p class="meta">Für ${g.type === "zone" ? "diese Zone" : "diesen Raum"} gibt es noch keine Szenen. Szenen legst du in der Hue-App an.</p>`}
-    <h3 class="section-title section-gap">Lichter</h3>
-    ${lights.length ? `<ul class="lights">${lights.map(lightRow).join("")}</ul>` : `<p class="meta">Keine Lichter zugeordnet.</p>`}`;
+      : `<p class="meta">${esc(t(g.type === "zone" ? "detail.noScenesZone" : "detail.noScenesRoom"))}</p>`}
+    <h3 class="section-title section-gap">${esc(t("detail.lights"))}</h3>
+    ${lights.length ? `<ul class="lights">${lights.map(lightRow).join("")}</ul>` : `<p class="meta">${esc(t("detail.noLights"))}</p>`}`;
 }
 
 function viewHome(m) {
@@ -455,73 +613,78 @@ function viewHome(m) {
     S.room = (lit || rooms[0] || zones[0] || {}).id || null;
   }
   const homeScenes = m.home.scenes.map(sceneById).filter(Boolean);
-  const sub = !m.lights.length ? "Noch keine Lichter mit der Bridge verbunden."
-    : on ? `${on} von ${plural(reachable.length, "Licht", "Lichtern")} an` : "Alle Lichter aus";
+  const sub = !m.lights.length ? t("home.noLights")
+    : on ? tn("home.onOf", reachable.length, { on }) : t("home.allOff");
   const toggle = m.home.grouped_light && m.lights.length
-    ? `<button type="button" class="btn" data-act="home-toggle" data-key="home-toggle">${on ? "Alle ausschalten" : "Alle einschalten"}</button>` : "";
+    ? `<button type="button" class="btn" data-act="home-toggle" data-key="home-toggle">${esc(t(on ? "home.turnAllOff" : "home.turnAllOn"))}</button>` : "";
 
   if (!m.groups.length) {
-    return `<header class="page-head"><div><h1>Zuhause</h1><p class="sub">${esc(sub)}</p></div>${toggle}</header>
-      ${emptyState("Noch keine Räume", "Räume und Zonen legst du in der Hue-App an. Sie erscheinen danach hier.")}`;
+    return `<header class="page-head"><div><h1>${esc(t("home.title"))}</h1><p class="sub">${esc(sub)}</p></div>${toggle}</header>
+      ${emptyState(t("home.noRooms"), t("home.noRoomsText"))}`;
   }
-  return `<header class="page-head"><div><h1>Zuhause</h1><p class="sub num">${esc(sub)}</p></div>${toggle}</header>
+  return `<header class="page-head"><div><h1>${esc(t("home.title"))}</h1><p class="sub num">${esc(sub)}</p></div>${toggle}</header>
     <div class="home-grid">
       <div>
-        <h2 class="section-title">Räume</h2>
-        <div class="rooms">${rooms.map(roomCard).join("") || `<p class="meta">Keine Räume.</p>`}</div>
-        ${zones.length ? `<h2 class="section-title">Zonen</h2><div class="rooms">${zones.map(roomCard).join("")}</div>` : ""}
+        <h2 class="section-title">${esc(t("home.rooms"))}</h2>
+        <div class="rooms">${rooms.map(roomCard).join("") || `<p class="meta">${esc(t("home.noRoomsShort"))}</p>`}</div>
+        ${zones.length ? `<h2 class="section-title">${esc(t("home.zones"))}</h2><div class="rooms">${zones.map(roomCard).join("")}</div>` : ""}
       </div>
       <section class="detail" id="detail" aria-labelledby="detail-title">${roomDetail(groupById(S.room))}</section>
     </div>
-    ${homeScenes.length ? `<section class="section-gap" aria-labelledby="home-scenes"><h2 class="section-title" id="home-scenes">Szenen für alle Lichter</h2><div class="scenes">${homeScenes.map(sceneButton).join("")}</div></section>` : ""}`;
+    ${homeScenes.length ? `<section class="section-gap" aria-labelledby="home-scenes"><h2 class="section-title" id="home-scenes">${esc(t("home.homeScenes"))}</h2><div class="scenes">${homeScenes.map(sceneButton).join("")}</div></section>` : ""}`;
 }
 
 /* Automations ----------------------------------------------------------------------- */
 
-function fmtTime(t) {
-  if (!t) return "";
-  if (/^\d\d:\d\d$/.test(t)) return t;
-  return t.replace("sunset", "Sonnenuntergang").replace("sunrise", "Sonnenaufgang").replace(/min$/, " Min.");
+function fmtTime(tp) {
+  if (!tp) return "";
+  if (/^\d\d:\d\d$/.test(tp)) return tp;
+  const m = /^(sunrise|sunset)([+-]\d+)min$/.exec(tp);
+  if (m) return `${t("time." + m[1])} ${m[2].startsWith("-") ? "−" : "+"}${t("time.minutes", { n: Math.abs(Number(m[2])) })}`;
+  return /^(sunrise|sunset)$/.test(tp) ? t("time." + tp) : tp;
 }
 
 function fmtDays(days) {
-  if (!Array.isArray(days)) return "Einmalig";
+  if (!Array.isArray(days) || !days.length) return t("days.once");
   const set = new Set(days);
-  if (set.size === 7) return "Täglich";
-  if (set.size === 5 && DAYS.slice(0, 5).every((d) => set.has(d))) return "Werktags";
-  if (set.size === 2 && set.has("saturday") && set.has("sunday")) return "Am Wochenende";
-  return DAYS.filter((d) => set.has(d)).map((d) => DAY_SHORT[DAYS.indexOf(d)]).join(", ");
+  if (set.size === 7) return t("days.daily");
+  if (set.size === 5 && DAYS.slice(0, 5).every((d) => set.has(d))) return t("days.weekdays");
+  if (set.size === 2 && set.has("saturday") && set.has("sunday")) return t("days.weekend");
+  return DAYS.filter((d) => set.has(d)).map((d) => fmt.dayShort[DAYS.indexOf(d)]).join(", ");
 }
 
 function fmtWhat(w) {
-  if (w.startsWith("scene ")) return `Szene „${w.slice(6)}“`;
-  return w.replace(/: on\b/, ": an").replace(/: off\b/, ": aus");
+  if (w.startsWith("scene ")) return t("what.scene", { name: w.slice(6) });
+  return w.replace(/: on\b/, ": " + t("what.on")).replace(/: off\b/, ": " + t("what.off"));
 }
 
 function automationItem(a) {
-  const where = (a.where || []).map((w) => (w === "All lights" ? "Alle Lichter" : w));
+  const where = (a.where || []).map((w) => (w === "All lights" ? t("auto.allLights") : w));
   const parts = a.start ? [fmtDays(a.days), ...where, ...(a.what || []).map(fmtWhat)] : [];
-  if (a.randomize_minutes) parts.push(`bis zu ${a.randomize_minutes} Min. zufällig verschoben`);
-  const tag = a.schedule ? "Zeitplan" : /ai/i.test(a.type || "") ? "KI-Automation der Hue-App" : (a.type || "Automation");
+  if (a.randomize_minutes) parts.push(t("auto.randomized", { half: fmt.minutes.format(a.randomize_minutes / 2) }));
+  const tag = a.schedule ? t("auto.tagSchedule") : /ai/i.test(a.type || "") ? t("auto.tagAi") : (a.type || t("auto.tagOther"));
   const time = a.start
-    ? `<div class="auto-time">${esc(fmtTime(a.start))}${a.end ? `<span>bis ${esc(fmtTime(a.end))}</span>` : ""}</div>`
-    : `<div class="auto-time is-unknown">Zeit nur in der Hue-App</div>`;
-  const confirm = S.confirm === a.id ? `<div class="confirm" role="group" aria-label="Löschen bestätigen">
-      <p>„${esc(a.name)}“ endgültig löschen? Die Automation verschwindet auch aus der Hue-App.</p>
-      <button type="button" class="btn btn-danger btn-sm" data-act="auto-delete-yes" data-id="${a.id}" data-key="del-yes-${a.id}">Löschen</button>
-      <button type="button" class="btn btn-quiet btn-sm" data-act="confirm-cancel" data-key="del-no-${a.id}">Abbrechen</button>
+    ? `<div class="auto-time">${esc(fmtTime(a.start))}${a.end ? `<span>${esc(t("auto.until", { time: fmtTime(a.end) }))}</span>` : ""}</div>`
+    : `<div class="auto-time is-unknown">${esc(t("auto.timeUnknown"))}</div>`;
+  const name = a.name || t("auto.unnamed");
+  const editing = S.editId === a.id;
+  const confirm = S.confirm === a.id ? `<div class="confirm" role="group" aria-label="${esc(t("auto.deleteGroup"))}">
+      <p>${esc(t("auto.deleteConfirm", { name }))}</p>
+      <button type="button" class="btn btn-danger btn-sm" data-act="auto-delete-yes" data-id="${a.id}" data-key="del-yes-${a.id}">${esc(t("common.delete"))}</button>
+      <button type="button" class="btn btn-quiet btn-sm" data-act="confirm-cancel" data-key="del-no-${a.id}">${esc(t("common.cancel"))}</button>
     </div>` : "";
-  return `<li class="auto ${a.enabled ? "" : "is-disabled"}">
+  return `<li class="auto ${a.enabled ? "" : "is-disabled"} ${editing ? "is-editing" : ""}">
     ${time}
     <div class="auto-text">
-      <h3>${esc(a.name || "Ohne Namen")}</h3>
-      ${parts.length ? `<p class="meta">${esc(parts.join(" · "))}</p>` : `<p class="meta">Die Bridge gibt die Details dieser Automation nicht heraus.</p>`}
-      ${a.last_error ? `<span class="badge">${icon("alert")}Fehler auf der Bridge</span>` : ""}
-      <span class="tag">${esc(tag)}</span>
+      <h3>${esc(name)}</h3>
+      ${parts.length ? `<p class="meta">${esc(parts.join(" · "))}</p>` : `<p class="meta">${esc(t("auto.noDetails"))}</p>`}
+      ${a.last_error ? `<span class="badge">${icon("alert")}${esc(t("auto.bridgeError"))}</span>` : ""}
+      <span class="tag">${esc(editing ? t("auto.editing") : tag)}</span>
     </div>
     <div class="auto-actions">
-      ${switchHtml({ act: "auto-enabled", id: a.id, checked: !!a.enabled, label: `${a.name} aktivieren`, key: `ae-${a.id}` })}
-      <button type="button" class="btn btn-quiet is-danger btn-sm" data-act="auto-delete" data-id="${a.id}" data-key="del-${a.id}">Löschen</button>
+      ${switchHtml({ act: "auto-enabled", id: a.id, checked: !!a.enabled, label: t("auto.enable", { name }), key: `ae-${a.id}` })}
+      ${a.edit ? `<button type="button" class="btn btn-quiet btn-sm" data-act="auto-edit" data-id="${a.id}" data-key="edit-${a.id}" aria-pressed="${editing}">${esc(t("auto.edit"))}</button>` : `<span class="act-gap" aria-hidden="true"></span>`}
+      <button type="button" class="btn btn-quiet is-danger btn-sm" data-act="auto-delete" data-id="${a.id}" data-key="del-${a.id}">${esc(t("common.delete"))}</button>
     </div>
     ${confirm}
   </li>`;
@@ -529,72 +692,88 @@ function automationItem(a) {
 
 function scheduleForm(m) {
   const f = S.form;
-  const targets = [{ id: "all", name: "Alle Lichter", sceneGroup: m.home.id }]
-    .concat(m.groups.map((g) => ({ id: g.id, name: `${g.name}${g.type === "zone" ? " (Zone)" : ""}`, sceneGroup: g.id })));
-  if (!targets.some((t) => t.id === f.target)) f.target = "all";
-  const target = targets.find((t) => t.id === f.target);
-  const scenes = m.scenes.filter((s) => s.group === target.sceneGroup);
+  const editing = !!S.editId;
+  const targets = [{ id: "all", name: t("form.allLights"), sceneGroup: m.home.id }]
+    .concat(m.groups.map((g) => ({ id: g.id, name: g.type === "zone" ? t("form.zone", { name: g.name }) : g.name, sceneGroup: g.id })));
+  if (!targets.some((x) => x.id === f.target)) f.target = "all";
+  const target = targets.find((x) => x.id === f.target);
+  // A schedule's own scene belongs to that schedule; offering it to another one would tie them together.
+  const scenes = m.scenes.filter((s) => s.group === target.sceneGroup && (!s.schedule_scene || s.id === f.scene));
   if (f.mode === "scene" && !scenes.some((s) => s.id === f.scene)) f.scene = scenes[0]?.id || "";
-  const busy = S.busy.has("create");
-  const dayChips = DAYS.map((d, i) => `<label class="chip"><input type="checkbox" data-field="day" value="${d}" data-key="day-${d}" ${f.days.includes(d) ? "checked" : ""}><span>${DAY_SHORT[i]}</span></label>`).join("");
+  const busy = S.busy.has("schedule");
+  const allDays = f.days.length === DAYS.length;
+  const dayChips = DAYS.map((d, i) => `<label class="chip"><input type="checkbox" data-field="day" value="${d}" data-key="day-${d}" ${f.days.includes(d) ? "checked" : ""}><span>${esc(fmt.dayShort[i])}</span></label>`).join("");
   const light = f.mode === "on"
-    ? `<div class="field"><span class="field-label" id="f-bri-l">Helligkeit</span>
-        <div class="range-field"><input type="range" min="1" max="100" step="1" value="${f.brightness}" data-field="brightness" data-key="f-bri" aria-labelledby="f-bri-l"><output class="num">${f.brightness} %</output></div></div>
-       <div class="field"><span class="field-label" id="f-k-l">Weißton</span>
+    ? `<div class="field"><span class="field-label" id="f-bri-l">${esc(t("form.brightness"))}</span>
+        <div class="range-field"><input type="range" min="1" max="100" step="1" value="${f.brightness}" data-field="brightness" data-key="f-bri" aria-labelledby="f-bri-l">${numField({ act: "form-num", id: "", value: f.brightness, min: 1, label: t("form.brightness"), key: "f-bri-n" })}</div></div>
+       <div class="field"><span class="field-label" id="f-k-l">${esc(t("form.whiteTone"))}</span>
         <div class="range-field"><input type="range" class="ct" min="2000" max="6500" step="50" value="${f.kelvin}" data-field="kelvin" data-key="f-k" aria-labelledby="f-k-l"><output class="num">${f.kelvin} K</output></div></div>`
     : scenes.length
-      ? `<label class="field"><span class="field-label">Szene</span><select class="input" data-field="scene" data-key="f-scene">${scenes.map((s) => `<option value="${s.id}" ${s.id === f.scene ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>`
-      : `<p class="hint">Für „${esc(target.name)}“ gibt es keine Szene. Wähle Weißlicht oder lege die Szene in der Hue-App an.</p>`;
+      ? `<label class="field"><span class="field-label">${esc(t("form.scene"))}</span><select class="input" data-field="scene" data-key="f-scene">${scenes.map((s) => `<option value="${s.id}" ${s.id === f.scene ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>`
+      : `<p class="hint">${esc(t("form.noScene", { name: target.name }))}</p>`;
+  const randOptions = [0, 15, 30, 45, 60];
+  if (!randOptions.includes(f.randomize)) randOptions.push(f.randomize);
+  randOptions.sort((a, b) => a - b);
+  const submitLabel = editing ? (busy ? t("form.saving") : t("form.saveChanges")) : (busy ? t("form.creating") : t("form.create"));
 
-  return `<h2 id="new-title">Neuer Zeitplan</h2>
-    <p class="meta">Erscheint danach in der Hue-App unter Automationen.</p>
-    <form id="schedule-form" novalidate>
-      <label class="field"><span class="field-label">Name</span>
-        <input class="input" type="text" maxlength="32" required placeholder="z. B. Abendlicht" value="${esc(f.name)}" data-field="name" data-key="f-name" autocomplete="off"></label>
-      <label class="field"><span class="field-label">Licht für</span>
-        <select class="input" data-field="target" data-key="f-target">${targets.map((t) => `<option value="${t.id}" ${t.id === f.target ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></label>
+  return `<div class="form-head"><div><h2 id="form-title">${esc(t(editing ? "form.editTitle" : "form.newTitle"))}</h2>
+    <p class="meta">${esc(t(editing ? "form.editSub" : "form.newSub"))}</p></div>
+    <button type="button" class="icon-btn" data-act="form-close" data-key="f-close" aria-label="${esc(t("common.cancel"))}">${icon("close")}</button></div>
+    <form id="schedule-form" class="schedule-form" novalidate>
+      <label class="field"><span class="field-label">${esc(t("form.name"))}</span>
+        <input class="input" type="text" maxlength="32" required placeholder="${esc(t("form.namePlaceholder"))}" value="${esc(f.name)}" data-field="name" data-key="f-name" autocomplete="off"></label>
+      <label class="field"><span class="field-label">${esc(t("form.target"))}</span>
+        <select class="input" data-field="target" data-key="f-target">${targets.map((x) => `<option value="${x.id}" ${x.id === f.target ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
       <div class="field-row">
-        <label class="field"><span class="field-label">Beginn</span>
+        <label class="field"><span class="field-label">${esc(t("form.start"))}</span>
           <input class="input" type="time" required value="${esc(f.start)}" data-field="start" data-key="f-start"></label>
-        <div class="field"><label class="field-label with-check"><input type="checkbox" data-field="useEnd" data-key="f-useend" ${f.useEnd ? "checked" : ""}>Ende</label>
-          <input class="input" type="time" aria-label="Ende" value="${esc(f.end)}" data-field="end" data-key="f-end" ${f.useEnd ? "" : "disabled"}></div>
+        <div class="field"><label class="field-label with-check"><input type="checkbox" data-field="useEnd" data-key="f-useend" ${f.useEnd ? "checked" : ""}>${esc(t("form.end"))}</label>
+          <input class="input" type="time" aria-label="${esc(t("form.end"))}" value="${esc(f.end)}" data-field="end" data-key="f-end" ${f.useEnd ? "" : "disabled"}></div>
       </div>
-      <fieldset class="field"><legend>Tage</legend>
-        <div class="chips">${dayChips}</div>
+      <fieldset class="field span-all"><legend>${esc(t("form.days"))}</legend>
+        <div class="chips days">${dayChips}</div>
         <div class="quick">
-          <button type="button" class="btn btn-quiet btn-sm" data-act="quick-days" data-days="all" data-key="q-all">Täglich</button>
-          <button type="button" class="btn btn-quiet btn-sm" data-act="quick-days" data-days="weekdays" data-key="q-wd">Werktags</button>
-          <button type="button" class="btn btn-quiet btn-sm" data-act="quick-days" data-days="weekend" data-key="q-we">Wochenende</button>
+          <button type="button" class="btn btn-quiet btn-sm" data-act="quick-days" data-days="${allDays ? "none" : "all"}" data-key="q-all" aria-pressed="${allDays}">${esc(t(allDays ? "form.selectNone" : "form.selectAll"))}</button>
+          <button type="button" class="btn btn-quiet btn-sm" data-act="quick-days" data-days="weekdays" data-key="q-wd">${esc(t("form.weekdays"))}</button>
+          <button type="button" class="btn btn-quiet btn-sm" data-act="quick-days" data-days="weekend" data-key="q-we">${esc(t("form.weekend"))}</button>
         </div>
-        ${f.days.length ? "" : `<p class="hint">Ohne Tag läuft der Zeitplan einmal, beim nächsten Erreichen der Startzeit.</p>`}
+        ${f.days.length ? "" : `<p class="hint">${esc(t("form.onceHint"))}</p>`}
       </fieldset>
-      <fieldset class="field"><legend>Licht</legend>
+      <fieldset class="field"><legend>${esc(t("form.light"))}</legend>
         <div class="segmented">
-          <label><input type="radio" name="mode" value="on" data-field="mode" data-key="f-mode-on" ${f.mode === "on" ? "checked" : ""}><span>Weißlicht</span></label>
-          <label><input type="radio" name="mode" value="scene" data-field="mode" data-key="f-mode-scene" ${f.mode === "scene" ? "checked" : ""}><span>Szene</span></label>
+          <label><input type="radio" name="mode" value="on" data-field="mode" data-key="f-mode-on" ${f.mode === "on" ? "checked" : ""}><span>${esc(t("form.white"))}</span></label>
+          <label><input type="radio" name="mode" value="scene" data-field="mode" data-key="f-mode-scene" ${f.mode === "scene" ? "checked" : ""}><span>${esc(t("form.scene"))}</span></label>
         </div>
       </fieldset>
       ${light}
-      <label class="field"><span class="field-label">Zeiten zufällig verschieben</span>
+      <label class="field"><span class="field-label">${esc(t("form.randomize"))}</span>
         <select class="input" data-field="randomize" data-key="f-rand">
-          ${[[0, "Nein"], [15, "Um bis zu 15 Minuten"], [30, "Um bis zu 30 Minuten"], [60, "Um bis zu 60 Minuten"]].map(([v, t]) => `<option value="${v}" ${f.randomize === v ? "selected" : ""}>${t}</option>`).join("")}
+          ${randOptions.map((v) => `<option value="${v}" ${f.randomize === v ? "selected" : ""}>${esc(v ? t("form.randomizeBy", { half: fmt.minutes.format(v / 2) }) : t("form.randomizeNo"))}</option>`).join("")}
         </select>
-        <span class="hint">Lässt das Zuhause bewohnt wirken, wenn niemand da ist.</span></label>
-      ${S.formError ? `<p class="form-error" role="alert">${esc(S.formError)}</p>` : ""}
-      <div class="form-actions"><button type="submit" class="btn btn-primary" data-key="f-submit" ${busy ? 'disabled aria-busy="true"' : ""}>${icon("plus")}${busy ? "Wird angelegt …" : "Zeitplan anlegen"}</button></div>
+        <span class="hint">${esc(t("form.randomizeHint"))}</span></label>
+      ${S.formError ? `<p class="form-error span-all" role="alert">${esc(S.formError)}</p>` : ""}
+      <div class="form-actions span-all">
+        <button type="submit" class="btn btn-primary" data-key="f-submit" ${busy ? 'disabled aria-busy="true"' : ""}>${editing ? "" : icon("plus")}${esc(submitLabel)}</button>
+        <button type="button" class="btn btn-quiet" data-act="form-close" data-key="f-cancel">${esc(t("common.cancel"))}</button>
+      </div>
     </form>`;
 }
 
 function viewAutomations(m) {
+  if (S.editId && !m.automations.some((a) => a.id === S.editId)) {
+    S.editId = null;
+    S.form = defaultForm();
+    S.formError = t("form.gone");
+  }
   const list = m.automations.length
     ? `<ul class="list">${m.automations.map(automationItem).join("")}</ul>`
-    : emptyState("Noch keine Automationen", "Lege daneben deinen ersten Zeitplan an. Er erscheint danach auch in der Hue-App.");
-  return `<header class="page-head"><div><h1>Automationen</h1>
-      <p class="sub">Zeitpläne laufen auf der Bridge, auch wenn dein Mac aus ist.</p></div></header>
-    <div class="auto-grid">
-      <section aria-label="Vorhandene Automationen">${list}</section>
-      <aside class="form-panel" aria-labelledby="new-title">${scheduleForm(m)}</aside>
-    </div>`;
+    : emptyState(t("auto.emptyTitle"), t("auto.emptyText"));
+  const open = S.formOpen || !!S.editId;
+  return `<header class="page-head"><div><h1>${esc(t("auto.title"))}</h1>
+      <p class="sub">${esc(t("auto.sub"))}</p></div>
+      ${open ? "" : `<button type="button" class="btn btn-primary" data-act="form-open" data-key="f-open">${esc(t("form.newTitle"))}${icon("plus")}</button>`}</header>
+    ${open ? `<section class="form-panel ${S.editId ? "is-editing" : ""}" id="schedule-panel" aria-labelledby="form-title">${scheduleForm(m)}</section>` : ""}
+    <section class="auto-list" aria-label="${esc(t("auto.list"))}">${list}</section>`;
 }
 
 /* Bridge ------------------------------------------------------------------------------ */
@@ -603,108 +782,127 @@ function viewBridge(m) {
   const b = m.bridge || {};
   let local = "–";
   if (b.time_zone) {
-    try { local = new Intl.DateTimeFormat("de-DE", { timeZone: b.time_zone, dateStyle: "medium", timeStyle: "short" }).format(new Date()); } catch { /* unknown zone */ }
+    try { local = new Intl.DateTimeFormat(fmt.tag, { timeZone: b.time_zone, dateStyle: "medium", timeStyle: "short" }).format(new Date()); } catch { /* unknown zone */ }
   }
-  const fact = (label, value) => `<div class="fact"><dt>${label}</dt><dd>${esc(value ?? "–")}</dd></div>`;
+  const fact = (label, value) => `<div class="fact"><dt>${esc(t(label))}</dt><dd>${esc(value ?? "–")}</dd></div>`;
   const offline = m.lights.filter((l) => !l.reachable).length;
-  const count = (n, label) => `<div><strong>${n}</strong><span>${label}</span></div>`;
-  return `<header class="page-head"><div><h1>Bridge</h1>
-      <p class="sub">${esc(b.name || "Hue Bridge")} · ${S.data.mode === "demo" ? "Demo-Daten, keine echte Bridge" : "verbunden über die Hue Cloud"}</p></div></header>
+  const count = (n, key) => `<div><strong>${n}</strong><span>${esc(tn(key, n))}</span></div>`;
+  const demo = S.data.mode === "demo";
+  return `<header class="page-head"><div><h1>${esc(t("bridge.title"))}</h1>
+      <p class="sub">${esc(b.name || "Hue Bridge")} · ${esc(t(demo ? "bridge.subDemo" : "bridge.subCloud"))}</p></div></header>
     <dl class="facts list">
-      ${fact("Name", b.name)}
-      ${fact("Modell", [b.product, b.model && `(${b.model})`].filter(Boolean).join(" "))}
-      ${fact("Software", b.software)}
-      ${fact("API-Version", b.api_version)}
-      ${fact("Zeitzone", b.time_zone)}
-      ${fact("Uhrzeit dort", local)}
-      ${fact("Bridge-ID", b.bridge_id)}
-      ${fact("Zigbee-Kanal", b.zigbee_channel)}
-      ${fact("Verbindung", S.data.mode === "demo" ? "Demo-Modus" : "Hue Cloud (Remote API)")}
+      ${fact("bridge.name", b.name)}
+      ${fact("bridge.model", [b.product, b.model && `(${b.model})`].filter(Boolean).join(" "))}
+      ${fact("bridge.software", b.software)}
+      ${fact("bridge.apiVersion", b.api_version)}
+      ${fact("bridge.timeZone", b.time_zone)}
+      ${fact("bridge.localTime", local)}
+      ${fact("bridge.id", b.bridge_id)}
+      ${fact("bridge.zigbee", b.zigbee_channel)}
+      ${fact("bridge.connection", t(demo ? "bridge.demoMode" : "bridge.remote"))}
     </dl>
-    <h2 class="section-title section-gap">Im System</h2>
+    <h2 class="section-title section-gap">${esc(t("bridge.inSystem"))}</h2>
     <div class="inventory">
-      ${count(m.lights.length, "Lichter")}
-      ${count(m.groups.filter((g) => g.type === "room").length, "Räume")}
-      ${count(m.groups.filter((g) => g.type === "zone").length, "Zonen")}
-      ${count(m.scenes.length, "Szenen")}
-      ${count(m.automations.length, "Automationen")}
-      ${offline ? count(offline, "nicht erreichbar") : ""}
+      ${count(m.lights.length, "inv.lights")}
+      ${count(m.groups.filter((g) => g.type === "room").length, "inv.rooms")}
+      ${count(m.groups.filter((g) => g.type === "zone").length, "inv.zones")}
+      ${count(m.scenes.length, "inv.scenes")}
+      ${count(m.automations.length, "inv.automations")}
+      ${offline ? count(offline, "inv.offline") : ""}
     </div>`;
 }
 
-/* Access -------------------------------------------------------------------------------- */
+/* Settings: language, developer app, Hue sign-in ----------------------------------------- */
 
 function maskId(id) {
   return id.length > 12 ? `${id.slice(0, 6)} … ${id.slice(-4)}` : id;
 }
 
-function viewAccess() {
+function viewSettings() {
   const a = S.data.access || {};
   const demo = S.data.mode === "demo";
   const cid = S.access.client_id ?? a.client_id ?? "";
   const canLogin = !!a.client_id && a.client_secret_set && a.callback_port_ok && !demo;
   const row = (label, value, ok, note = "") => `<li class="status-row">
       <span class="status-dot ${ok ? "is-ok" : "is-missing"}" aria-hidden="true"></span>
-      <div><strong>${label}</strong>${note ? `<span class="meta">${note}</span>` : ""}</div>
+      <div><strong>${esc(label)}</strong>${note ? `<span class="meta">${esc(note)}</span>` : ""}</div>
       <span class="status-value">${esc(value)}</span></li>`;
   const notices = [];
-  if (demo) notices.push(`<div class="notice">${icon("alert")}<p>Demo-Modus: Alle Werte sind erfunden. Änderungen hier betreffen keine echten Dateien und keine echte Bridge.</p></div>`);
-  if (!a.callback_port_ok) notices.push(`<div class="notice is-error">${icon("alert")}<p>Die Oberfläche läuft auf Port ${a.port}. Die Hue-Anmeldung funktioniert nur auf Port 8765, weil die Callback-URL in deiner Entwickler-App so eingetragen ist. Starte sie ohne <code>--port</code>.</p></div>`);
+  if (demo) notices.push(`<div class="notice">${icon("alert")}<p>${esc(t("settings.demo"))}</p></div>`);
+  if (!a.callback_port_ok) notices.push(`<div class="notice is-error">${icon("alert")}<p>${esc(t("settings.port", { port: a.port }))}</p></div>`);
   const last = a.last_login;
   if (last && Date.now() / 1000 - last.at < 900) {
-    notices.push(`<div class="notice ${last.ok ? "is-ok" : "is-error"}" role="status">${icon(last.ok ? "key" : "alert")}<p>${esc(last.message)}</p></div>`);
+    const msg = last.code ? t("login." + last.code, { detail: last.message || "" }) : last.message;
+    notices.push(`<div class="notice ${last.ok ? "is-ok" : "is-error"}" role="status">${icon(last.ok ? "key" : "alert")}<p>${esc(msg)}</p></div>`);
   }
-  const confirm = S.confirm === "disconnect" ? `<div class="confirm" role="group" aria-label="Abmelden bestätigen">
-      <p>Claude und diese Oberfläche verlieren den Zugriff auf deine Lichter, bis du dich neu anmeldest. Deine Entwickler-App bleibt gespeichert.</p>
-      <button type="button" class="btn btn-danger btn-sm" data-act="disconnect-yes" data-key="dc-yes">Abmelden</button>
-      <button type="button" class="btn btn-quiet btn-sm" data-act="confirm-cancel" data-key="dc-no">Abbrechen</button></div>` : "";
-  const expires = a.access_token_expires_at ? dateFmt.format(new Date(a.access_token_expires_at * 1000)) : "–";
+  const confirm = S.confirm === "disconnect" ? `<div class="confirm" role="group" aria-label="${esc(t("settings.signOutGroup"))}">
+      <p>${esc(t("settings.signOutConfirm"))}</p>
+      <button type="button" class="btn btn-danger btn-sm" data-act="disconnect-yes" data-key="dc-yes">${esc(t("settings.signOut"))}</button>
+      <button type="button" class="btn btn-quiet btn-sm" data-act="confirm-cancel" data-key="dc-no">${esc(t("common.cancel"))}</button></div>` : "";
+  const expires = a.access_token_expires_at ? fmt.date.format(new Date(a.access_token_expires_at * 1000)) : "–";
+  const portal = `<a href="https://developers.meethue.com/my-apps/" target="_blank" rel="noopener noreferrer">${esc(t("settings.portal"))}</a>`;
+  const langOptions = LANGS.map((code) => `<option value="${code}" lang="${LOCALE_TAG[code]}" ${code === lang ? "selected" : ""}>${esc(LOCALES[code]["meta.name"] || code)}</option>`).join("");
 
-  return `<header class="page-head"><div><h1>Zugang</h1>
-      <p class="sub">Die Verbindung zur Hue Cloud, die auch Claude nutzt. Secret und Tokens bleiben auf deinem Mac und werden hier nie angezeigt.</p></div></header>
+  return `<header class="page-head"><div><h1>${esc(t("settings.title"))}</h1>
+      <p class="sub">${esc(t("settings.sub"))}</p></div></header>
     ${notices.length ? `<div class="stack banner">${notices.join("")}</div>` : ""}
+    <h2 class="section-title" id="status-title">${esc(t("settings.status"))}</h2>
     <div class="access-grid">
       <section aria-labelledby="status-title">
-        <h2 class="section-title" id="status-title">Status</h2>
         <ul class="list">
-          ${row("Entwickler-App", a.client_id ? maskId(a.client_id) : "Nicht eingetragen", !!a.client_id, "Client ID")}
-          ${row("Client Secret", a.client_secret_set ? "Gespeichert" : "Fehlt", !!a.client_secret_set)}
-          ${row("Hue-Konto", a.signed_in ? "Angemeldet" : "Nicht angemeldet", !!a.signed_in)}
-          ${row("Bridge", a.paired ? "Gekoppelt" : "Nicht gekoppelt", !!a.paired)}
-          ${a.signed_in ? row("Zugriff gültig bis", expires, true, "Verlängert sich automatisch") : ""}
+          ${row(t("settings.devApp"), a.client_id ? maskId(a.client_id) : t("settings.notSet"), !!a.client_id, "Client ID")}
+          ${row("Client Secret", t(a.client_secret_set ? "settings.secretSaved" : "settings.secretMissing"), !!a.client_secret_set)}
+          ${row(t("settings.account"), t(a.signed_in ? "settings.signedIn" : "settings.notSignedIn"), !!a.signed_in)}
+          ${row(t("settings.bridge"), t(a.paired ? "settings.paired" : "settings.notPaired"), !!a.paired)}
+          ${a.signed_in ? row(t("settings.validUntil"), expires, true, t("settings.autoRenew")) : ""}
         </ul>
         <div class="panel section-gap">
-          <h2>Anmeldung</h2>
-          <p class="meta">Öffnet die Anmeldeseite von Hue. Danach koppelt sich die Bridge über die Cloud, ohne Knopfdruck an der Bridge.</p>
+          <h2>${esc(t("settings.signInTitle"))}</h2>
+          <p class="meta">${esc(t("settings.signInText"))}</p>
           <div class="form-actions section-gap">
-            <button type="button" class="btn btn-primary" data-act="login" data-key="login" ${canLogin ? "" : "disabled"}>${a.signed_in ? "Neu anmelden" : "Bei Hue anmelden"}</button>
-            ${a.signed_in ? `<button type="button" class="btn btn-quiet is-danger" data-act="disconnect" data-key="dc">Abmelden</button>` : ""}
+            <button type="button" class="btn btn-primary" data-act="login" data-key="login" ${canLogin ? "" : "disabled"}>${esc(t(a.signed_in ? "settings.signInAgain" : "settings.signIn"))}</button>
+            ${a.signed_in ? `<button type="button" class="btn btn-quiet is-danger" data-act="disconnect" data-key="dc">${esc(t("settings.signOut"))}</button>` : ""}
           </div>
-          ${!canLogin && !demo && a.callback_port_ok ? `<p class="hint section-gap">Trage zuerst Client ID und Client Secret ein.</p>` : ""}
+          ${!canLogin && !demo && a.callback_port_ok ? `<p class="hint section-gap">${esc(t("settings.needApp"))}</p>` : ""}
           ${confirm}
         </div>
       </section>
       <section class="panel" aria-labelledby="app-title">
-        <h2 id="app-title">Entwickler-App</h2>
-        <p class="meta">Client ID und Client Secret stammen aus deiner App im Hue-Entwicklerportal.</p>
+        <h2 id="app-title">${esc(t("settings.devApp"))}</h2>
+        <p class="meta">${esc(t("settings.appText"))}</p>
         <ol class="steps">
-          <li>Im <a href="https://developers.meethue.com/my-apps/" target="_blank" rel="noopener noreferrer">Hue-Entwicklerportal</a> anmelden und unter „Remote Hue API appids“ eine App anlegen.</li>
-          <li>Als Callback-URL genau diese Adresse eintragen:
-            <div class="copy-field"><input class="input mono" readonly value="${esc(a.callback_url || "")}" aria-label="Callback-URL" data-key="cb">
-            <button type="button" class="btn btn-sm" data-act="copy" data-copy="${esc(a.callback_url || "")}" data-key="cb-copy">${icon("copy")}Kopieren</button></div></li>
-          <li>Client ID und Client Secret hier speichern, dann „Bei Hue anmelden“.</li>
+          <li>${fill(esc(t("settings.step1")), { portal })}</li>
+          <li>${esc(t("settings.step2"))}
+            <div class="copy-field"><input class="input mono" dir="ltr" readonly value="${esc(a.callback_url || "")}" aria-label="${esc(t("settings.callbackUrl"))}" data-key="cb">
+            <button type="button" class="btn btn-sm" data-act="copy" data-copy="${esc(a.callback_url || "")}" data-key="cb-copy">${icon("copy")}${esc(t("settings.copy"))}</button></div></li>
+          <li>${esc(t("settings.step3", { signIn: t("settings.signIn") }))}</li>
         </ol>
         <form id="app-form" class="section-gap" novalidate autocomplete="off">
           <label class="field"><span class="field-label">Client ID</span>
-            <input class="input mono" type="text" value="${esc(cid)}" data-access="client_id" data-key="a-id" spellcheck="false" autocapitalize="off" required></label>
+            <input class="input mono" dir="ltr" type="text" value="${esc(cid)}" data-access="client_id" data-key="a-id" spellcheck="false" autocapitalize="off" required></label>
           <label class="field"><span class="field-label">Client Secret</span>
-            <input class="input mono" type="password" value="${esc(S.access.client_secret)}" data-access="client_secret" data-key="a-secret" autocomplete="new-password" spellcheck="false"
-              placeholder="${a.client_secret_set ? "Gespeichert. Leer lassen, um es zu behalten" : "Aus dem Entwicklerportal"}"></label>
+            <input class="input mono" dir="ltr" type="password" value="${esc(S.access.client_secret)}" data-access="client_secret" data-key="a-secret" autocomplete="new-password" spellcheck="false"
+              placeholder="${esc(t(a.client_secret_set ? "settings.secretKeep" : "settings.secretPlaceholder"))}"></label>
           ${S.access.error ? `<p class="form-error" role="alert">${esc(S.access.error)}</p>` : ""}
-          <div class="form-actions"><button type="submit" class="btn" data-key="a-save" ${S.busy.has("access") ? "disabled" : ""}>Speichern</button></div>
+          <div class="form-actions"><button type="submit" class="btn" data-key="a-save" ${S.busy.has("access") ? "disabled" : ""}>${esc(t("common.save"))}</button></div>
         </form>
       </section>
-    </div>`;
+    </div>
+    <section class="panel display-panel section-gap" aria-labelledby="display-title">
+      <h2 id="display-title">${esc(t("settings.display"))}</h2>
+      <fieldset class="field display-row"><legend>${esc(t("settings.theme"))}</legend>
+        <div class="themes">${THEMES.map((th) => `<label class="theme-opt" data-theme-opt="${th}">
+          <input type="radio" name="theme" value="${th}" data-act="theme" data-key="th-${th}" ${document.documentElement.dataset.theme === th ? "checked" : ""}>
+          <span class="theme-card"><span class="theme-preview" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">${esc(t("theme." + th))}</span></span>
+        </label>`).join("")}</div>
+      </fieldset>
+      <fieldset class="field display-row"><legend>${esc(t("settings.mode"))}</legend>
+        <div class="segmented">${MODES.map((m) => `<label><input type="radio" name="mode-pref" value="${m}" data-act="mode" data-key="md-${m}" ${document.documentElement.dataset.modePref === m ? "checked" : ""}><span>${esc(t("mode." + m))}</span></label>`).join("")}</div>
+      </fieldset>
+      <label class="field display-row"><span class="field-label">${esc(t("settings.language"))}</span>
+        <select class="input" data-act="lang" data-key="lang">${langOptions}</select></label>
+      <p class="hint">${esc(t("settings.displayHint"))}</p>
+    </section>`;
 }
 
 /* --- painting: colours that come from the model ------------------------------------- */
@@ -727,20 +925,46 @@ function paint() {
   updateAmbient();
 }
 
+/* Colours survive re-renders: a new element starts from the colour its predecessor showed,
+   then transitions to the new one (the custom properties are registered in app.css). */
+const lastColours = new Map();
+function setColours(el, id, props) {
+  const before = lastColours.get(id);
+  const fresh = !el.dataset.painted;
+  el.dataset.painted = "1";
+  lastColours.set(id, props);
+  if (fresh && before && Object.keys(props).some((k) => props[k] !== before[k])) {
+    el.style.transition = "none";
+    for (const [k, v] of Object.entries(before)) el.style.setProperty(k, v);
+    void el.offsetWidth;
+    el.style.removeProperty("transition");
+  }
+  for (const [k, v] of Object.entries(props)) el.style.setProperty(k, v);
+}
+
+let OFF_CARD = { "--card": "#1b1212", "--card-2": "#1b1212", "--card-glow": "transparent" };
+
+function syncLevel(el, act, value) {
+  const range = el.querySelector(`input[data-act="${act}"]`);
+  const num = el.querySelector(`input[data-act="${act === "group-bri" ? "group-num" : "light-num"}"]`);
+  if (range && document.activeElement !== range && !S.dragging) { range.value = clamp(value || 1, 1, 100); setPct(range); }
+  if (num && document.activeElement !== num) { num.value = value; num.setAttribute("aria-valuenow", value); }
+}
+
 function paintGroup(el, g) {
   if (!g) return;
   const c = cardColors(g);
   el.classList.toggle("is-on", !!c);
   el.classList.toggle("is-off", !c);
-  const props = ["--card", "--card-2", "--card-ink", "--card-ink-2", "--card-glow"];
-  if (!c) props.forEach((p) => el.style.removeProperty(p));
-  else {
-    el.style.setProperty("--card", rgb(c.c1));
-    el.style.setProperty("--card-2", rgb(c.c2));
+  if (!c) {
+    ["--card-ink", "--card-ink-2"].forEach((p) => el.style.removeProperty(p));
+    setColours(el, "g" + g.id, OFF_CARD);
+  } else {
     el.style.setProperty("--card-ink", rgb(c.ink));
     el.style.setProperty("--card-ink-2", c.ink2);
-    el.style.setProperty("--card-glow", c.glow);
+    setColours(el, "g" + g.id, { "--card": rgb(c.c1), "--card-2": rgb(c.c2), "--card-glow": c.glow });
   }
+  syncLevel(el, "group-bri", g.on ? clamp(round(g.brightness), 1, 100) : 0);
   const meta = el.querySelector(".room-meta");
   if (meta) meta.textContent = roomMeta(g);
   const sw = el.querySelector('[data-act="group-toggle"]');
@@ -754,12 +978,11 @@ function paintLight(el, l) {
   const sw = el.querySelector(".light-swatch");
   if (l.on && l.reachable) {
     const c = lightRgb(l);
-    sw.style.setProperty("--sw", rgb(mix(GROUND, c, 0.35 + 0.65 * (l.brightness / 100))));
-    sw.style.setProperty("--sw-glow", rgb(c, 0.25 + 0.5 * (l.brightness / 100)));
+    setColours(sw, "l" + l.id, { "--sw": rgb(mix(GROUND, c, 0.35 + 0.65 * (l.brightness / 100))), "--sw-glow": rgb(c, 0.25 + 0.5 * (l.brightness / 100)) });
   } else {
-    sw.style.removeProperty("--sw");
-    sw.style.removeProperty("--sw-glow");
+    setColours(sw, "l" + l.id, { "--sw": OFF_SWATCH, "--sw-glow": "transparent" });
   }
+  if (l.reachable) syncLevel(el, "light-bri", l.on ? clamp(round(l.brightness), 1, 100) : 0);
   const status = el.querySelector("[data-status]");
   if (status) status.textContent = lightStatus(l);
 }
@@ -777,10 +1000,11 @@ function updateAmbient() {
   const m = S.model;
   const on = m ? m.lights.filter((l) => l.on && l.reachable).sort((a, b) => b.brightness - a.brightness) : [];
   if (!on.length) { ambientEl.classList.remove("is-lit"); return; }
-  const c1 = lightRgb(on[0]), c2 = lightRgb(on[1] || on[0]);
+  const c1 = surfaceRgb(on[0]), c2 = surfaceRgb(on[1] || on[0]);
   const avg = on.reduce((s, l) => s + l.brightness, 0) / on.length;
-  const a = (0.09 + 0.15 * (avg / 100)).toFixed(3);
-  ambientEl.style.background = `radial-gradient(42% 55% at 30% 18%, ${rgb(c1, a)}, transparent 70%), radial-gradient(38% 50% at 78% 10%, ${rgb(c2, (a * 0.8).toFixed(3))}, transparent 70%)`;
+  const a = 0.09 + 0.15 * (avg / 100);
+  ambientEl.style.setProperty("--amb-1", rgb(c1, a.toFixed(3)));
+  ambientEl.style.setProperty("--amb-2", rgb(c2, (a * 0.8).toFixed(3)));
   ambientEl.classList.add("is-lit");
 }
 
@@ -789,20 +1013,38 @@ function updateNav() {
     if (a.dataset.view === S.view) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  const titles = { home: "Zuhause", automations: "Automationen", bridge: "Bridge", access: "Zugang" };
-  document.title = `${titles[S.view]} · Philips Hue für Claude`;
+  document.title = `${t("nav." + S.view)} · ${t("app.title")}`;
 }
 
 function updateSync() {
   let state = "ok", text;
-  if (!S.data) { state = "busy"; text = "Wird geladen …"; }
-  else if (S.pending) { state = "busy"; text = "Wird übertragen …"; }
-  else if (S.error) { state = "error"; text = "Keine Verbindung zur Hue Cloud"; }
-  else if (!S.data.ready) { state = "error"; text = "Nicht angemeldet"; }
-  else if (S.data.mode === "demo") { state = "demo"; text = "Demo-Daten (erfunden)"; }
-  else text = `Aktualisiert ${S.syncedAt ? timeFmt.format(S.syncedAt) : ""}`;
+  if (!S.data) { state = "busy"; text = t("sync.loading"); }
+  else if (S.pending) { state = "busy"; text = t("sync.sending"); }
+  else if (S.error) { state = "error"; text = t("sync.offline"); }
+  else if (!S.data.ready) { state = "error"; text = t("sync.signedOut"); }
+  else if (S.data.mode === "demo") { state = "demo"; text = t("sync.demo"); }
+  else text = t("sync.updated", { time: S.syncedAt ? fmt.time.format(S.syncedAt) : "" });
   syncEl.dataset.state = state;
   syncEl.textContent = text;
+  updateRailStatus();
+}
+
+/* Sidebar: the bridge's name and a quiet three-dot connection summary. */
+function updateRailStatus() {
+  const name = S.model?.bridge?.name || S.data?.bridge?.name || "";
+  bridgeNameEl.hidden = !name;
+  bridgeNameEl.textContent = name;
+  const a = S.data?.access;
+  if (!a) { connEl.hidden = true; return; }
+  const items = [
+    [t("settings.devApp"), !!a.client_id && !!a.client_secret_set],
+    [t("settings.account"), !!a.signed_in],
+    [t("settings.bridge"), !!a.paired],
+  ];
+  const html = items.map(([label, ok]) => `<span class="conn-item ${ok ? "is-ok" : "is-missing"}"><i aria-hidden="true"></i>${esc(label)}<span class="visually-hidden">: ${esc(t(ok ? "conn.ok" : "conn.missing"))}</span></span>`).join("");
+  if (connEl.dataset.html !== html) { connEl.innerHTML = html; connEl.dataset.html = html; }
+  connEl.setAttribute("aria-label", t("settings.status"));
+  connEl.hidden = false;
 }
 
 let toastTimer = null;
@@ -828,27 +1070,64 @@ function setLight(id, body, key) {
   return quietly(send("PUT", `/api/lights/${id}`, body, key));
 }
 
-async function createSchedule() {
+function startEdit(id) {
+  const a = S.model?.automations.find((x) => x.id === id);
+  if (!a?.edit) return;
+  S.editId = id;
+  S.form = formFromSchedule(a.edit);
+  S.formError = null;
+  S.confirm = null;
+  S.enter.add("#schedule-panel");
+  render();
+  const panel = document.getElementById("schedule-panel");
+  panel?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  main.querySelector('[data-key="f-name"]')?.focus({ preventScroll: true });
+}
+
+function openForm() {
+  S.formOpen = true;
+  S.formError = null;
+  S.enter.add("#schedule-panel");
+  render();
+  main.querySelector('[data-key="f-name"]')?.focus();
+}
+
+function stopEdit() {
+  S.formOpen = false;
+  S.editId = null;
+  S.form = defaultForm();
+  S.formError = null;
+}
+
+async function submitSchedule() {
   const f = S.form;
-  if (!f.name.trim()) { S.formError = "Gib dem Zeitplan einen Namen."; render(); return; }
-  if (f.useEnd && f.end === f.start) { S.formError = "Beginn und Ende müssen sich unterscheiden."; render(); return; }
+  if (!f.name.trim()) { S.formError = t("form.errName"); render(); return; }
+  if (f.useEnd && f.end === f.start) { S.formError = t("form.errSameTime"); render(); return; }
   const body = { name: f.name.trim(), target: f.target, start_time: f.start, end_time: f.useEnd ? f.end : null, days: f.days, randomize_minutes: f.randomize };
   if (f.mode === "scene") {
-    if (!f.scene) { S.formError = "Wähle eine Szene oder Weißlicht."; render(); return; }
+    if (!f.scene) { S.formError = t("form.errScene"); render(); return; }
     Object.assign(body, { action: "scene", scene: f.scene });
   } else Object.assign(body, { action: "on", brightness: f.brightness, kelvin: f.kelvin });
+  const editId = S.editId;
   S.formError = null;
-  S.busy.add("create");
+  S.busy.add("schedule");
   render();
   try {
-    await send("POST", "/api/automations", body);
-    toast(S.data?.mode === "demo" ? `Zeitplan „${body.name}“ im Demo-Modus angelegt.` : `Zeitplan „${body.name}“ angelegt. Er erscheint jetzt auch in der Hue-App.`);
-    S.form = { ...defaultForm(), target: f.target };
+    if (editId) {
+      await send("PUT", `/api/automations/${editId}`, body);
+      toast(t("form.saved", { name: body.name }));
+      stopEdit();
+    } else {
+      await send("POST", "/api/automations", body);
+      toast(t(S.data?.mode === "demo" ? "form.createdDemo" : "form.created", { name: body.name }));
+      stopEdit();
+      S.form = { ...defaultForm(), target: f.target };
+    }
     scheduleRefresh(100);
   } catch (err) {
     S.formError = err.message;
   } finally {
-    S.busy.delete("create");
+    S.busy.delete("schedule");
     render();
   }
 }
@@ -857,15 +1136,15 @@ async function saveAccess() {
   const a = S.data.access || {};
   const cid = (S.access.client_id ?? a.client_id ?? "").trim();
   const secret = S.access.client_secret.trim();
-  if (!cid) { S.access.error = "Gib die Client ID ein."; render(); return; }
-  if (!secret && !a.client_secret_set) { S.access.error = "Gib das Client Secret ein."; render(); return; }
+  if (!cid) { S.access.error = t("settings.errId"); render(); return; }
+  if (!secret && !a.client_secret_set) { S.access.error = t("settings.errSecret"); render(); return; }
   S.access.error = null;
   S.busy.add("access");
   render();
   try {
     const r = await api("PUT", "/api/access/app", { client_id: cid, client_secret: secret || null });
     S.access = { client_id: null, client_secret: "", error: null };
-    toast(r.relogin ? "Gespeichert. Die Client ID hat sich geändert, bitte melde dich neu an." : "Entwickler-App gespeichert.");
+    toast(t(r.relogin ? "settings.appSavedRelogin" : "settings.appSaved"));
   } catch (err) {
     S.access.error = err.message;
   } finally {
@@ -878,10 +1157,11 @@ async function saveAccess() {
 
 main.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
-  if (!el || el.matches("input")) return;
+  if (!el || el.matches("input, select")) return;
   const id = el.dataset.id;
   switch (el.dataset.act) {
     case "select-room":
+      if (S.room !== id) S.enter.add("#detail");
       S.room = id;
       render();
       if (window.matchMedia("(max-width: 960px)").matches) document.getElementById("detail")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -891,8 +1171,9 @@ main.addEventListener("click", async (e) => {
       if (!s) break;
       for (const g of S.model.groups) if (g.scenes.includes(id)) for (const sid of g.scenes) { const o = sceneById(sid); if (o) o.active = sid === id; }
       s.active = true;
+      S.enter.add(`.scene[data-id="${CSS.escape(id)}"]`);
       render();
-      quietly(send("POST", `/api/scenes/${id}/recall`, {}, "sc-" + id).then(() => toast(`Szene „${s.name}“ aktiviert.`)));
+      quietly(send("POST", `/api/scenes/${id}/recall`, {}, "sc-" + id).then(() => toast(t("scene.activated", { name: s.name }))));
       break;
     }
     case "home-toggle": {
@@ -901,32 +1182,51 @@ main.addEventListener("click", async (e) => {
       render();
       break;
     }
+    case "auto-edit":
+      if (S.editId === id) { stopEdit(); render(); }
+      else startEdit(id);
+      break;
+    case "edit-cancel":
+      stopEdit();
+      render();
+      main.querySelector(`[data-key="edit-${CSS.escape(id || "")}"]`)?.focus();
+      break;
     case "auto-delete":
       S.confirm = id;
+      S.enter.add(".confirm");
       render();
       main.querySelector(`[data-key="del-yes-${CSS.escape(id)}"]`)?.focus();
       break;
     case "auto-delete-yes": {
       const a = S.model.automations.find((x) => x.id === id);
       S.confirm = null;
+      if (S.editId === id) stopEdit();
       S.model.automations = S.model.automations.filter((x) => x.id !== id);
       render();
-      quietly(send("DELETE", `/api/automations/${id}`).then(() => toast(`„${a?.name || "Automation"}“ gelöscht.`)));
+      quietly(send("DELETE", `/api/automations/${id}`).then(() => toast(t("auto.deleted", { name: a?.name || t("auto.tagOther") }))));
       break;
     }
+    case "form-open":
+      openForm();
+      break;
+    case "form-close":
+      stopEdit();
+      render();
+      main.querySelector('[data-key="f-open"]')?.focus();
+      break;
     case "confirm-cancel":
       S.confirm = null;
       render();
       break;
     case "quick-days": {
-      const sets = { all: DAYS, weekdays: DAYS.slice(0, 5), weekend: DAYS.slice(5) };
+      const sets = { all: DAYS, none: [], weekdays: DAYS.slice(0, 5), weekend: DAYS.slice(5) };
       S.form.days = [...sets[el.dataset.days]];
       render();
       break;
     }
     case "copy":
-      try { await navigator.clipboard.writeText(el.dataset.copy); toast("Callback-URL kopiert."); }
-      catch { toast("Kopieren ging nicht. Markiere die Adresse und kopiere sie von Hand.", true); }
+      try { await navigator.clipboard.writeText(el.dataset.copy); toast(t("settings.copied")); }
+      catch { toast(t("settings.copyFailed"), true); }
       break;
     case "login":
       try {
@@ -937,12 +1237,13 @@ main.addEventListener("click", async (e) => {
       break;
     case "disconnect":
       S.confirm = "disconnect";
+      S.enter.add(".confirm");
       render();
       main.querySelector('[data-key="dc-yes"]')?.focus();
       break;
     case "disconnect-yes":
       S.confirm = null;
-      try { await api("POST", "/api/access/disconnect"); toast("Abgemeldet."); } catch (err) { toast(err.message, true); }
+      try { await api("POST", "/api/access/disconnect"); toast(t("settings.signedOut")); } catch (err) { toast(err.message, true); }
       await refresh();
       break;
     case "retry":
@@ -962,6 +1263,8 @@ main.addEventListener("input", (e) => {
       const gl = el.dataset.id;
       applyGroupLocal(gl, { brightness: v });
       paint();
+      const n = el.closest(".level-row")?.querySelector(".num-input");
+      if (n) n.value = v;
       el.setAttribute("aria-valuetext", `${v} %`);
       throttled("g" + gl, () => quietly(send("PUT", `/api/groups/${gl}`, { brightness: v })));
       return;
@@ -969,7 +1272,8 @@ main.addEventListener("input", (e) => {
     case "light-bri": {
       applyLightLocal(el.dataset.id, { brightness: v });
       paint();
-      el.closest(".ctl").querySelector("output").textContent = `${v} %`;
+      const n = el.closest(".ctl")?.querySelector(".num-input");
+      if (n) n.value = v;
       throttled("l" + el.dataset.id, () => quietly(send("PUT", `/api/lights/${el.dataset.id}`, { brightness: v })));
       return;
     }
@@ -988,7 +1292,7 @@ main.addEventListener("input", (e) => {
     if (field === "name") f.name = el.value;
     else if (field === "start") f.start = el.value;
     else if (field === "end") f.end = el.value;
-    else if (field === "brightness") { f.brightness = v; el.nextElementSibling.textContent = `${v} %`; }
+    else if (field === "brightness") { f.brightness = v; const n = el.parentElement.querySelector(".num-input"); if (n) n.value = v; }
     else if (field === "kelvin") { f.kelvin = v; el.nextElementSibling.textContent = `${v} K`; }
   }
   if (el.dataset.access) S.access[el.dataset.access] = el.value;
@@ -1012,10 +1316,29 @@ main.addEventListener("change", (e) => {
       const a = S.model.automations.find((x) => x.id === id);
       if (a) a.enabled = el.checked;
       el.closest(".auto")?.classList.toggle("is-disabled", !el.checked);
+      const name = a?.name || t("auto.tagOther");
       quietly(send("PUT", `/api/automations/${id}`, { enabled: el.checked }).then(() =>
-        toast(`„${a?.name || "Automation"}“ ${el.checked ? "aktiviert" : "pausiert"}.`)));
+        toast(t(el.checked ? "auto.enabled" : "auto.paused", { name }))));
       return;
     }
+    case "group-num":
+    case "light-num":
+    case "form-num":
+      commitNumber(el);
+      return;
+    case "theme":
+      applyTheme(el.value, document.documentElement.dataset.modePref, true);
+      render();
+      return;
+    case "mode":
+      applyTheme(document.documentElement.dataset.theme, el.value, true);
+      render();
+      return;
+    case "lang":
+      setLang(el.value, true);
+      el.blur();
+      render();
+      return;
   }
   const field = el.dataset.field;
   if (!field) return;
@@ -1030,9 +1353,69 @@ main.addEventListener("change", (e) => {
   else if (field === "randomize") f.randomize = Number(el.value);
 });
 
+/* Number fields commit on Enter (Chrome sends no change event for it) and when left. */
+function commitNumber(el) {
+  const raw = el.value.trim();
+  const act = el.dataset.act;
+  if (raw === "" || Number.isNaN(Number(raw))) {
+    if (act === "form-num") el.value = S.form.brightness;
+    else paint();
+    return;
+  }
+  const n = clamp(Math.round(Number(raw)), Number(el.getAttribute("min")), 100);
+  el.value = n;
+  el.setAttribute("aria-valuenow", n);
+  if (el.dataset.sent === String(n)) return;
+  el.dataset.sent = String(n);
+  el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump");
+  if (act === "form-num") {
+    S.form.brightness = n;
+    const r = el.closest(".range-field")?.querySelector('input[type="range"]');
+    if (r) { r.value = n; setPct(r); }
+    return;
+  }
+  const body = n === 0 ? { on: false } : { brightness: n };
+  if (act === "group-num") setGroup(el.dataset.id, body, "gn-" + el.dataset.id);
+  else setLight(el.dataset.id, body, "ln-" + el.dataset.id);
+}
+
+main.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && (S.formOpen || S.editId) && e.target.closest?.("#schedule-panel") && !e.target.classList.contains("num-input")) {
+    stopEdit(); render(); main.querySelector('[data-key="f-open"]')?.focus(); return;
+  }
+  const el = e.target;
+  if (!el.classList?.contains("num-input")) return;
+  if (e.key === "Enter") { e.preventDefault(); commitNumber(el); el.select(); }
+  else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+    const step = (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1);
+    el.value = clamp((Number(el.value) || 0) + step, Number(el.getAttribute("min")), 100);
+    throttled("num" + el.dataset.key, () => commitNumber(el), 350);
+  }
+  else if (e.key === "Escape") { if (el.dataset.sent !== undefined) el.value = el.dataset.sent; el.blur(); }
+});
+main.addEventListener("focusin", (e) => {
+  const el = e.target;
+  if (!el.classList?.contains("num-input")) return;
+  el.dataset.sent = el.value;
+  el.dataset.fresh = "1";
+  el.select();
+  setTimeout(() => { if (document.activeElement === el && el.dataset.fresh) el.select(); }, 0);
+});
+/* A click that focuses a number field keeps its selection, so typing replaces the value. */
+main.addEventListener("mouseup", (e) => {
+  const el = e.target;
+  if (el.classList?.contains("num-input") && el.dataset.fresh) { e.preventDefault(); delete el.dataset.fresh; }
+});
+main.addEventListener("input", (e) => {
+  const el = e.target;
+  if (el.dataset) delete el.dataset.fresh;
+  if (el.classList?.contains("num-input") && /\D/.test(el.value)) el.value = el.value.replace(/\D/g, "").slice(0, 3);
+}, true);
+
 main.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (e.target.id === "schedule-form") createSchedule();
+  if (e.target.id === "schedule-form") submitSchedule();
   else if (e.target.id === "app-form") saveAccess();
 });
 
@@ -1046,9 +1429,22 @@ main.addEventListener("focusout", () => {
   setTimeout(() => { if (S.renderPending && !isEditing() && !S.dragging) render(); }, 0);
 });
 
+/* Another tab changed the language or the theme. */
+window.addEventListener("storage", (e) => {
+  if (e.key === THEME_KEY || e.key === MODE_KEY) {
+    applyTheme(localStorage.getItem(THEME_KEY), localStorage.getItem(MODE_KEY));
+    if (S.data) render();
+    return;
+  }
+  if (e.key === LANG_KEY && e.newValue && e.newValue !== lang) { setLang(e.newValue); if (S.data) render(); else updateNav(); }
+});
+
 function route() {
-  const view = VIEW_BY_HASH[location.hash.slice(1)] || "home";
+  const hash = location.hash.slice(1);
+  const view = VIEW_BY_HASH[hash] || "home";
+  if (hash && HASH_BY_VIEW[view] !== hash) history.replaceState(null, "", "#" + HASH_BY_VIEW[view]);
   const changed = view !== S.view;
+  if (changed) S.entering = true;
   S.view = view;
   S.confirm = null;
   if (S.data) render();
@@ -1057,5 +1453,6 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
+applyTheme(document.documentElement.dataset.theme, document.documentElement.dataset.modePref);
 route();
 refresh();

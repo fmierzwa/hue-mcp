@@ -16,25 +16,25 @@ import hue_web
 def test_build_model_from_demo_home() -> None:
     m = hue_web.build_model(hue_web.demo_resources(), {"name": "Demo", "apiversion": "1.78.0"})
     rooms = {g["name"]: g for g in m["groups"] if g["type"] == "room"}
-    assert set(rooms) == {"Wohnzimmer", "Küche", "Schlafzimmer", "Arbeitszimmer unterm Dach mit Blick auf den Hof"}
-    assert [g["name"] for g in m["groups"] if g["type"] == "zone"] == ["Erdgeschoss"]
+    assert set(rooms) == {"Living room", "Kitchen", "Bedroom", "Study under the roof with a view of the courtyard"}
+    assert [g["name"] for g in m["groups"] if g["type"] == "zone"] == ["Ground floor"]
 
-    living = rooms["Wohnzimmer"]
+    living = rooms["Living room"]
     assert len(living["lights"]) == 3
     assert living["on"] is True and living["grouped_light"]
     assert {m_["name"] for m_ in m["scenes"] if m_["id"] in living["scenes"]} == {
-        "Entspannen", "Konzentrieren", "Savanne bei Sonnenuntergang"}
+        "Relax", "Concentrate", "Savanna sunset"}
 
     lights = {lt["name"]: lt for lt in m["lights"]}
-    assert lights["Schreibtischlampe"]["reachable"] is False
-    assert lights["Arbeitsplatte"]["ct"] is None and lights["Arbeitsplatte"]["has_color"] is False
-    assert lights["Deckenleuchte"]["mirek"] == 370
-    assert lights["Stehlampe"]["mirek"] is None and lights["Stehlampe"]["xy"]
+    assert lights["Desk lamp"]["reachable"] is False
+    assert lights["Worktop"]["ct"] is None and lights["Worktop"]["has_color"] is False
+    assert lights["Ceiling light"]["mirek"] == 370
+    assert lights["Floor lamp"]["mirek"] is None and lights["Floor lamp"]["xy"]
 
     autos = {a["name"]: a for a in m["automations"]}
-    assert autos["Weihnachten Einbruchschutz"]["schedule"] is True
-    assert autos["Weihnachten Einbruchschutz"]["randomize_minutes"] == 15
-    assert autos["Feiertags-Lichtplan"]["schedule"] is False
+    assert autos["Christmas away mode"]["schedule"] is True
+    assert autos["Christmas away mode"]["randomize_minutes"] == 15
+    assert autos["Holiday light plan"]["schedule"] is False
     assert m["bridge"]["name"] == "Demo" and m["bridge"]["model"] == "BSB003"
     assert m["home"]["scenes"], "the schedule scene belongs to the whole home"
 
@@ -121,7 +121,7 @@ def test_unknown_host_is_rejected(server: Any) -> None:
 
 
 def test_writes_need_token_and_same_origin(server: Any) -> None:
-    lid = light_id(server, "Stehlampe")
+    lid = light_id(server, "Floor lamp")
     assert request(server, "PUT", f"/api/lights/{lid}", {"on": False}, token=False)[0] == 403
     port = server.server_address[1]
     assert request(server, "PUT", f"/api/lights/{lid}", {"on": False}, origin="https://evil.example")[0] == 403
@@ -157,7 +157,7 @@ def test_schedule_create_and_delete(server: Any) -> None:
 
 def test_callback_with_unknown_state_does_not_log_in(server: Any) -> None:
     status, headers, _ = request(server, "GET", "/callback?code=abc&state=forged", token=False)
-    assert status == 303 and headers["location"] == "/#zugang"
+    assert status == 303 and headers["location"] == "/#settings"
     assert server.app.last_login["ok"] is False
 
 
@@ -191,3 +191,79 @@ def test_save_app_keeps_secret_and_disconnect_removes_login(config_dir: Any) -> 
     hue_remote.disconnect()
     assert not (config_dir / "remote_token.json").exists()
     assert (config_dir / "remote.json").exists()
+
+
+def automation(srv: Any, name: str) -> dict[str, Any]:
+    _, _, raw = request(srv, "GET", "/api/state")
+    model = json.loads(raw)["model"]
+    return next(a for a in model["automations"] if a["name"] == name)
+
+
+def test_schedule_edit_keeps_the_entry(server: Any) -> None:
+    before = automation(server, "Christmas away mode")
+    assert before["edit"]["start_time"] == "16:13"
+    form = {**{k: before["edit"][k] for k in ("target", "start_time", "days", "randomize_minutes")},
+            "name": "Away mode", "end_time": "23:15", "action": "on",
+            "brightness": before["edit"]["brightness"], "kelvin": before["edit"]["kelvin"]}
+    _, _, raw = request(server, "GET", "/api/state")
+    scenes_before = len(json.loads(raw)["model"]["scenes"])
+    status, _, raw = request(server, "PUT", f"/api/automations/{before['id']}", form)
+    assert status == 200, raw
+    after = automation(server, "Away mode")
+    assert after["id"] == before["id"] and after["end"] == "23:15"
+    _, _, raw = request(server, "GET", "/api/state")
+    assert len(json.loads(raw)["model"]["scenes"]) == scenes_before, "unchanged light: scene reused"
+
+    form["brightness"] = 40
+    assert request(server, "PUT", f"/api/automations/{before['id']}", form)[0] == 200
+    _, _, raw = request(server, "GET", "/api/state")
+    assert len(json.loads(raw)["model"]["scenes"]) == scenes_before, "old own scene replaced, not kept"
+
+
+def test_errors_carry_a_code_for_translation(server: Any) -> None:
+    a = automation(server, "Christmas away mode")
+    status, _, raw = request(server, "PUT", f"/api/automations/{a['id']}",
+                             {"name": "x", "start_time": "99:00", "target": "all"})
+    assert status == 400
+    err = json.loads(raw)
+    assert err["code"] == "start_time" and err["error"]
+    status, _, raw = request(server, "PUT", "/api/lights/not-a-uuid", {"on": True})
+    assert json.loads(raw)["code"] == "invalid_id"
+
+
+def test_old_address_and_locales_are_served(server: Any) -> None:
+    status, headers, body = request(server, "GET", "/locales/de.js")
+    assert status == 200 and headers["content-type"].startswith("text/javascript")
+    assert b".de = {" in body
+    assert request(server, "GET", "/locales/xx.js")[0] == 404
+
+
+LOCALES = ("en", "de", "es", "fr", "pt", "it", "zh", "ja", "ru", "ar")
+
+
+def test_every_language_has_every_key_and_placeholder() -> None:
+    import re
+    from pathlib import Path
+
+    def load(code: str) -> dict[str, Any]:
+        text = Path(hue_web.WEB_DIR, "locales", f"{code}.js").read_text(encoding="utf-8")
+        body = text[text.index("= {") + 2: text.rindex("}") + 1]
+        return dict(json.loads(re.sub(r",\s*([}\]])", r"\1", body)))
+
+    def holes(value: Any) -> set[str]:
+        texts = value.values() if isinstance(value, dict) else [value]
+        return {h for t in texts for h in re.findall(r"\{(\w+)\}", t)}
+
+    en = load("en")
+    for code in LOCALES[1:]:
+        other = load(code)
+        assert set(other) == set(en), code
+        for key, value in en.items():
+            assert holes(other[key]) <= holes(value) | {"n"}, (code, key)
+
+
+def test_theme_script_is_served_before_styles(server: Any) -> None:
+    _, _, page = request(server, "GET", "/")
+    assert page.index(b'src="/theme.js"') < page.index(b'href="/app.css"'), "no flash of the wrong theme"
+    status, headers, body = request(server, "GET", "/theme.js")
+    assert status == 200 and b"prefers-color-scheme" in body

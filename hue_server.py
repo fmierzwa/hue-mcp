@@ -1173,6 +1173,50 @@ def create_app_schedule(
 
 
 @mcp.tool()
+def update_app_schedule(
+    automation_id: str,
+    name: str | None = None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    days: list[str] | None = None,
+    target: str | None = None,
+    action: str | None = None,
+    brightness_percent: float | None = None,
+    color_temperature: int | None = None,
+    scene: str | None = None,
+    randomize_minutes: int | None = None,
+) -> str:
+    """
+    Edit an existing lighting schedule in place (same ID, stays the same entry in the Hue app).
+
+    Only pass what should change; everything else is kept.
+
+    Args:
+        automation_id: ID from list_app_automations
+        name: New name (max 32 characters)
+        start_time: New start "HH:MM"
+        end_time: New end "HH:MM", or "" to remove the end time
+        days: New repeat days (as in create_app_schedule); [] = once
+        target: "all" or a room/zone name
+        action: "on", "off" or "scene"
+        brightness_percent: 1-100 (switches a scene schedule to action "on")
+        color_temperature: Kelvin 2000-6500 (switches a scene schedule to action "on")
+        scene: Scene name or ID (switches to action "scene")
+        randomize_minutes: Random window in minutes, 0 to turn it off
+    """
+    try:
+        result = hue_app_automations.update_schedule(
+            automation_id, name=name, start_time=start_time, end_time=end_time, days=days,
+            target=target, action=action, brightness_percent=brightness_percent,
+            color_temperature=color_temperature, scene=scene, randomize_minutes=randomize_minutes,
+        )
+        return json.dumps(result, indent=2, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"Error updating app schedule: {e}")
+        return f"Error: {str(e)}"
+
+
+@mcp.tool()
 def set_app_automation_enabled(automation_id: str, enabled: bool) -> str:
     """Turn a Hue app automation on (enabled=True) or pause it (enabled=False)."""
     try:

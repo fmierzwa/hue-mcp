@@ -282,12 +282,160 @@ def create_schedule(**kwargs: Any) -> dict[str, Any]:
     return summarize(inst, Home(), {SCHEDULE_SCRIPT_ID: "Schedule"})
 
 
+_SETTING_KEYS = ("name", "start_time", "end_time", "days", "target", "action",
+                 "brightness_percent", "color_temperature", "scene", "randomize_minutes")
+
+
+def schedule_settings(inst: dict[str, Any], home: Home) -> dict[str, Any] | None:
+    """Read a lighting schedule back into build_schedule() arguments; None if it cannot be edited.
+
+    Schedules recalling a scene this tool created are reported as action 'on' with that scene's
+    brightness and color temperature; other recalled scenes as action 'scene'.
+    """
+    if inst.get("script_id") != SCHEDULE_SCRIPT_ID:
+        return None
+    cfg = inst.get("configuration") or {}
+    when = cfg.get("when_extended") or {}
+    start = (when.get("start_at") or {}).get("time_point") or {}
+    end = (when.get("end_at") or {}).get("time_point")
+    if start.get("type") != "time" or (end is not None and end.get("type") != "time"):
+        return None  # sunrise/sunset based: not supported here
+    where = [w.get("group") or {} for w in cfg.get("where", []) if isinstance(w, dict)]
+    what = [w for w in cfg.get("what", []) if isinstance(w, dict)] if isinstance(cfg.get("what"), list) else []
+    if len(where) != 1 or len(what) != 1:
+        return None
+    group = where[0]
+    target = "all" if group.get("rtype") == "bridge_home" else group.get("rid", "")
+    if target != "all" and target not in home.groups:
+        return None
+    out: dict[str, Any] = {
+        "name": (inst.get("metadata") or {}).get("name") or "Schedule",
+        "start_time": _fmt_tp(start),
+        "end_time": _fmt_tp(end),
+        "days": list(when.get("recurrence_days") or []),
+        "target": target,
+        "action": "on",
+        "brightness_percent": None,
+        "color_temperature": None,
+        "scene": None,
+        "randomize_minutes": int((when.get("randomization") or {}).get("minutes") or 0),
+    }
+    recall = what[0].get("recall")
+    if isinstance(recall, dict):
+        scene = home.scenes.get(recall.get("rid", ""))
+        if scene is None:
+            return None
+        if (scene.get("metadata") or {}).get("appdata") == SCENE_APPDATA:
+            act = next((a.get("action") or {} for a in scene.get("actions", [])), {})
+            mirek = (act.get("color_temperature") or {}).get("mirek")
+            kelvin = round(1_000_000 / mirek / 100) * 100 if mirek else 2700
+            out["brightness_percent"] = float((act.get("dimming") or {}).get("brightness") or 100)
+            out["color_temperature"] = max(2000, min(6500, kelvin))
+        else:
+            out["action"] = "scene"
+            out["scene"] = scene["id"]
+        return out
+    actions = what[0].get("actions") or []
+    if actions and all(not ((a.get("action") or {}).get("on") or {}).get("on", True) for a in actions):
+        out["action"] = "off"
+        return out
+    return None
+
+
+def merge_settings(current: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    """Apply partial changes: None keeps a value, end_time '' removes the end, days [] means once."""
+    unknown = set(changes) - set(_SETTING_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown schedule field(s): {', '.join(sorted(unknown))}")
+    given = {k: v for k, v in changes.items() if v is not None}
+    merged = {**current, **given}
+    if given.get("end_time") == "":
+        merged["end_time"] = None
+    if "action" not in given:
+        if "scene" in given:
+            merged["action"] = "scene"
+        elif ("brightness_percent" in given or "color_temperature" in given) and current["action"] != "on":
+            merged["action"] = "on"
+    if merged["action"] == "on":
+        merged["scene"] = None
+    return merged
+
+
+def build_update(
+    inst: dict[str, Any],
+    home: Home,
+    changes: dict[str, Any],
+    *,
+    replace: bool = False,
+    make_scene: Callable[..., str] | None = None,
+) -> dict[str, Any]:
+    """New metadata + configuration for an existing schedule.
+
+    replace=False merges changes into the current settings (for the MCP tool); replace=True takes
+    changes as the complete form (for the web app). The schedule's own scene is reused when the
+    room, brightness and color temperature stay the same. Unknown configuration keys are kept.
+    """
+    current = schedule_settings(inst, home)
+    if current is None:
+        raise ValueError("Only lighting schedules with a fixed time can be edited; change this one in the Hue app")
+    settings = {**current, **changes} if replace else merge_settings(current, changes)
+    if replace and settings.get("action") == "on":
+        settings["scene"] = None
+    old_scenes = _our_scene_ids(inst)
+    create = make_scene or create_schedule_scene
+
+    def scene_for(group: dict[str, str], light_ids: list[str], brightness: float, kelvin: int, **kw: Any) -> str:
+        same = (current["action"] == "on" and old_scenes
+                and (group.get("rid") == home.home_id if current["target"] == "all" else group.get("rid") == current["target"])
+                and float(brightness) == current["brightness_percent"]
+                and int(kelvin) == current["color_temperature"])
+        return old_scenes[0] if same else create(group, light_ids, brightness, kelvin, **kw)
+
+    args = {k: settings[k] for k in _SETTING_KEYS}
+    args["days"] = args["days"] or None
+    args["randomize_minutes"] = args["randomize_minutes"] or None
+    payload = build_schedule(home, **args, enabled=bool(inst.get("enabled", True)), make_scene=scene_for)
+
+    old_cfg = inst.get("configuration") or {}
+    old_when = {k: v for k, v in (old_cfg.get("when_extended") or {}).items()
+                if k not in ("start_at", "end_at", "recurrence_days", "randomization")}
+    new_cfg = {k: v for k, v in old_cfg.items() if k not in ("where", "what", "when_extended")}
+    new_cfg.update(payload["configuration"])
+    new_when = payload["configuration"]["when_extended"]
+    old_days = (old_cfg.get("when_extended") or {}).get("recurrence_days")
+    if old_days and set(old_days) == set(new_when.get("recurrence_days") or []):
+        new_when["recurrence_days"] = old_days  # same days: keep the bridge's own order
+    new_cfg["when_extended"] = {**old_when, **new_when}
+    return {"metadata": {**(inst.get("metadata") or {}), "name": payload["metadata"]["name"]},
+            "configuration": new_cfg}
+
+
 def _checked_id(resource_id: str) -> str:
     """IDs go into the request path, so accept only UUIDs (no '/', '..' or query strings)."""
     rid = resource_id.strip().lower()
     if not _UUID_RE.fullmatch(rid):
         raise ValueError(f"Invalid ID '{resource_id}': expected a UUID from list_app_automations")
     return rid
+
+
+def update_schedule(automation_id: str, *, replace: bool = False, **changes: Any) -> dict[str, Any]:
+    """Edit a lighting schedule in place: same ID, so it stays the same entry in the Hue app."""
+    automation_id = _checked_id(automation_id)
+    inst = v2("GET", f"behavior_instance/{automation_id}")["data"][0]
+    home = Home()
+    body = build_update(inst, home, changes, replace=replace)
+    new_scenes = set(_our_scene_ids(body))
+    old_scenes = set(_our_scene_ids(inst))
+    try:
+        v2("PUT", f"behavior_instance/{automation_id}", body)
+    except Exception:
+        for sid in new_scenes - old_scenes:
+            _delete_scene_if_ours(sid)
+        raise
+    for sid in old_scenes - new_scenes:
+        _delete_scene_if_ours(sid)  # only scenes this tool created
+    inst = v2("GET", f"behavior_instance/{automation_id}")["data"][0]
+    return summarize(inst, Home(), {SCHEDULE_SCRIPT_ID: "Schedule"})
 
 
 def set_enabled(automation_id: str, enabled: bool) -> Any:

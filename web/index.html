@@ -1,13 +1,24 @@
 <!doctype html>
-<html lang="de">
+<html lang="en-GB">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
   <meta name="csrf-token" content="__CSRF_TOKEN__">
   <title>Philips Hue · Claude MCP</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
+  <script src="/locales/en.js" defer></script>
+  <script src="/locales/de.js" defer></script>
+  <script src="/locales/es.js" defer></script>
+  <script src="/locales/fr.js" defer></script>
+  <script src="/locales/pt.js" defer></script>
+  <script src="/locales/it.js" defer></script>
+  <script src="/locales/zh.js" defer></script>
+  <script src="/locales/ja.js" defer></script>
+  <script src="/locales/ru.js" defer></script>
+  <script src="/locales/ar.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -17,28 +28,33 @@
     <symbol id="i-bridge" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4.5"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8.5" cy="12" r="4"/><path d="M12.5 12H20m-3 0v3m-3-3v2"/></symbol>
     <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 17.5h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5m0 2.5v.01"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/></symbol>
   </svg>
   <div class="ambient" aria-hidden="true"></div>
   <div class="shell">
-    <nav class="rail" aria-label="Bereiche">
+    <nav class="rail" aria-label="Sections" data-i18n-aria="nav.label">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-text"><strong>Philips Hue</strong><span>für Claude</span></span>
+        <span class="brand-text"><strong>Philips Hue</strong><span data-i18n="brand.sub">for Claude</span><span class="brand-bridge" id="bridge-name" hidden></span></span>
       </div>
       <ul class="nav">
-        <li><a href="#zuhause" data-view="home"><svg class="icon"><use href="#i-home"/></svg><span>Zuhause</span></a></li>
-        <li><a href="#automationen" data-view="automations"><svg class="icon"><use href="#i-clock"/></svg><span>Automationen</span></a></li>
-        <li><a href="#bridge" data-view="bridge"><svg class="icon"><use href="#i-bridge"/></svg><span>Bridge</span></a></li>
-        <li><a href="#zugang" data-view="access"><svg class="icon"><use href="#i-key"/></svg><span>Zugang</span></a></li>
+        <li><a href="#home" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span data-i18n="nav.home">Home</span></a></li>
+        <li><a href="#automations" data-view="automations"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span data-i18n="nav.automations">Automations</span></a></li>
+        <li><a href="#bridge" data-view="bridge"><svg class="icon" aria-hidden="true"><use href="#i-bridge"/></svg><span data-i18n="nav.bridge">Bridge</span></a></li>
+        <li><a href="#settings" data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span data-i18n="nav.settings">Settings</span></a></li>
       </ul>
-      <p class="sync" id="sync" role="status" aria-live="polite"></p>
+      <div class="rail-foot">
+        <a class="conn" id="conn" href="#settings" hidden></a>
+        <p class="sync" id="sync" role="status" aria-live="polite"></p>
+      </div>
     </nav>
     <main id="main" tabindex="-1">
-      <div class="loading" aria-label="Wird geladen">
+      <div class="loading" aria-label="Loading" data-i18n-aria="loading">
         <div class="skeleton skeleton-title"></div>
         <div class="skeleton skeleton-card"></div>
         <div class="skeleton skeleton-card"></div>

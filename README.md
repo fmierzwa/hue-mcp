@@ -1,40 +1,58 @@
-# Philips Hue MCP Server for Claude
+# Philips Hue for Claude
 
 [![Python Version](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![MCP](https://img.shields.io/badge/MCP-Compatible-green.svg)](https://modelcontextprotocol.io)
 
-A Model Context Protocol (MCP) server for controlling Philips Hue smart lighting from Claude and other MCP clients, from anywhere via the Hue Cloud, with a local web app.
+**Run your whole Philips Hue setup from Claude.** Lights, rooms, zones, scenes, schedules and the bridge itself, in plain language, from anywhere. Nothing runs on your Hue network: requests go through the official Hue Cloud. Prefer to tap and drag? A local web app with the same controls comes with it.
 
-> **Fork notice:** This is a fork of [thomasrohde/hue-mcp](https://github.com/thomasrohde/hue-mcp) by Thomas Rohde (MIT).
-> It adds:
->
-> - **Remote mode via the Hue Remote API**: control your lights from anywhere, no need to be on the bridge's network. Pairing works remotely, without pressing the bridge button.
-> - **Lighting schedules that appear in the Philips Hue app** (Automations → *Lighting schedule*), created, listed, paused and deleted from Claude.
-> - **Local web app** (`hue_web.py`): rooms, lights, scenes, schedules, bridge info and Hue access keys in your browser.
-> - Fixes: stdio-safe startup output, network retries, packaging of all modules.
+> "Living room to 40 %, warm white."
+> "Every weekday from 6:30 to 7:30, bring the bedroom up slowly."
+> "While we're away over Christmas, switch all lights on at dusk and vary the times a bit."
+> "Which lights are unreachable right now?"
+
+Claude turns these into calls to this MCP server. Schedules are saved on the bridge in the Hue app's own format, so they run while your computer is off and you can see and change them in the **Philips Hue app**.
+
+![The web app: rooms painted in their current light, scenes and per-light controls](docs/images/home-dark.png)
+
+<table>
+<tr>
+<td width="68%"><img src="docs/images/automations-dark.png" alt="Automations: Hue app lighting schedules with pause, edit and delete"></td>
+<td width="32%"><img src="docs/images/mobile-dark.jpg" alt="The web app at phone width with a floating tab bar"></td>
+</tr>
+<tr>
+<td><img src="docs/images/home-light.png" alt="Light mode"></td>
+<td><img src="docs/images/settings-light.png" alt="Settings: connection status, developer app, theme, mode and language"></td>
+</tr>
+</table>
+
+## What you get
+
+| | |
+|---|---|
+| **Claude connector (MCP server)** | 28 tools: switch, dim and colour single lights, rooms and zones; recall and create scenes; effects; find lights by name; create, **edit**, pause and delete Hue app schedules. Works in Claude Desktop, Claude Code and any MCP client. |
+| **From anywhere** | Remote mode uses the Hue Remote API with your own developer app. Pairing happens through the cloud, so you never press the bridge button. A local-network mode is still there. |
+| **Schedules the Hue app understands** | Lighting schedules with start and end time, weekdays, brightness and white tone or a scene, plus "randomize times" for away mode. They show up in the Hue app under *Automations* and can be edited there or from Claude. |
+| **Web app** | `uv run python hue_web.py` opens a local control panel: rooms in their current light, sliders with exact number entry, scenes, schedules, bridge details, connection status and key management. Three themes (Carmine, Amber, Slate), light and dark mode, ten languages. Runs on `127.0.0.1` only. |
+| **Locked down** | Secrets stay in `~/.hue-mcp/` with owner-only permissions; tokens refresh themselves; the bridge key never appears in logs, errors or the browser. |
+
+> **Fork notice:** this project started as a fork of [thomasrohde/hue-mcp](https://github.com/thomasrohde/hue-mcp) by Thomas Rohde (MIT). Remote mode, Hue app schedules, the web app and the security work were added here.
 
 ## Start here
 
-**👉 [Step-by-step setup guide](docs/SETUP_GUIDE.md)**: from creating the Hue developer account to your first schedule (about 15 minutes).
+**👉 [Step-by-step setup guide](docs/SETUP_GUIDE.md)**: from creating the Hue developer account to your first schedule, about 15 minutes.
 
 More documentation:
 
-- [Remote mode (Hue Remote API)](docs/REMOTE_API.md): how the cloud connection, login and tokens work
+- [Web app](docs/WEB_UI.md): the local control panel, its pages, themes, languages and security
 - [Hue app automations](docs/APP_AUTOMATIONS.md): schedule tools, parameters, format and limitations
-- [Web app](docs/WEB_UI.md): local control panel in the browser (`uv run python hue_web.py`)
+- [Remote mode (Hue Remote API)](docs/REMOTE_API.md): how the cloud connection, login and tokens work
 - [Changelog](CHANGELOG.md)
-
-Example requests once it is set up:
-
-- "Which lights and rooms do I have?"
-- "Living room on at 40 % warm white."
-- "Create a schedule *Evening*: all lights from 16:15 to 22:45 every day."
-- "Show my Hue automations." / "Pause the *Evening* schedule."
 
 ## Table of Contents
 
-- [Philips Hue MCP Server for Claude](#philips-hue-mcp-server-for-claude)
+- [Philips Hue for Claude](#philips-hue-for-claude)
+  - [What you get](#what-you-get)
   - [Start here](#start-here)
   - [Table of Contents](#table-of-contents)
   - [Overview](#overview)
@@ -280,6 +298,7 @@ uv run mcp dev hue_server.py --log-level debug
 | `set_light_effect` | Set dynamic effects like color loops |
 | `list_app_automations` | List Hue app automations (schedules, wake up, AI behaviors …) |
 | `create_app_schedule` | Create a lighting schedule visible in the Hue app (remote mode) |
+| `update_app_schedule` | Change a schedule's name, times, days, room, light or randomization; the Hue app shows the change |
 | `set_app_automation_enabled` | Pause or resume a Hue app automation |
 | `delete_app_automation` | Delete a Hue app automation and the scene created for it |
 
@@ -416,7 +435,8 @@ philips-hue-claude-mcp/
 ├── hue_v2.py                # Minimal CLIP v2 client over the Remote API (fork)
 ├── hue_app_automations.py   # Hue app lighting schedules (fork)
 ├── hue_web.py               # Local web app: server and JSON API (fork)
-├── web/                     # Web app page, styles and script (fork)
+├── web/                     # Web app: index.html, app.css, app.js, theme.js (fork)
+│   └── locales/             # Translations: en, de, es, fr, pt, it, zh, ja, ru, ar
 ├── docs/
 │   ├── SETUP_GUIDE.md       # Step-by-step setup
 │   ├── REMOTE_API.md        # Remote mode internals
@@ -453,4 +473,4 @@ uv run mcp dev hue_server.py --log-level debug
 
 This project is available under the MIT license. See [LICENSE](LICENSE) for details.
 
-Original work © Thomas Rohde ([thomasrohde/hue-mcp](https://github.com/thomasrohde/hue-mcp)). Remote mode and Hue app schedules were added in this fork.
+Original work © Thomas Rohde ([thomasrohde/hue-mcp](https://github.com/thomasrohde/hue-mcp)). Remote mode, Hue app schedules, the web app and the security hardening were added in this fork.

@@ -108,7 +108,7 @@ uv sync
 
 ### 5a. Store your Client ID and Client Secret
 
-> Prefer a form in the browser? Run `uv run python hue_web.py` and do 5a and 5b on its **Zugang** page instead ([web app](WEB_UI.md#first-setup-in-the-browser)). Then continue with 5c.
+> Prefer a form in the browser? Run `uv run python hue_web.py` and do 5a and 5b on its **Settings** page instead ([web app](WEB_UI.md#first-setup-in-the-browser)). Then continue with 5c.
 
 Create the file `~/.hue-mcp/remote.json` (only readable by you):
 
@@ -234,7 +234,7 @@ uv run python hue_web.py
 
 Your browser opens `http://localhost:8765/`. Press `Ctrl+C` in the terminal to stop it. The web app runs on your computer only and uses the same login as Claude.
 
-You can also use the web app for steps 5a and 5b: enter the Client ID and Client Secret on the **Zugang** page and click **Bei Hue anmelden**. Want to look around first without a Hue account? Run `uv run python hue_web.py --demo`.
+You can also use the web app for steps 5a and 5b: enter the Client ID and Client Secret on the **Settings** page and click **Sign in with Hue**. The page is in English by default; switch the language under **Settings → Display**. Want to look around first without a Hue account? Run `uv run python hue_web.py --demo`.
 
 Details: [WEB_UI.md](WEB_UI.md).
 
