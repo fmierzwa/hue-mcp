@@ -23,6 +23,7 @@ It takes about 15 minutes. You need:
 | 5 | Store the Client ID/Secret, log in with your Hue account, pair the bridge | your computer + browser |
 | 6 | Register the MCP server in Claude Desktop and/or Claude Code | your computer |
 | 7 | Try it: control lights and create a schedule | Claude |
+| 8 | Optional: open the web app | your browser |
 
 ---
 
@@ -96,8 +97,8 @@ where uv        # Windows
 ```bash
 mkdir -p ~/mcp-servers
 cd ~/mcp-servers
-git clone https://github.com/fmierzwa/hue-mcp.git
-cd hue-mcp
+git clone https://github.com/fmierzwa/philips-hue-claude-mcp.git
+cd philips-hue-claude-mcp
 uv sync
 ```
 
@@ -106,6 +107,8 @@ uv sync
 ## Step 5: Connect to your bridge through the Hue Cloud
 
 ### 5a. Store your Client ID and Client Secret
+
+> Prefer a form in the browser? Run `uv run python hue_web.py` and do 5a and 5b on its **Settings** page instead ([web app](WEB_UI.md#first-setup-in-the-browser)). Then continue with 5c.
 
 Create the file `~/.hue-mcp/remote.json` (only readable by you):
 
@@ -218,6 +221,22 @@ Good to know:
 - Each schedule gets its own scene named "Bright" (that's how the Hue app does it too). Deleting the schedule through Claude also removes that scene.
 
 Details: [APP_AUTOMATIONS.md](APP_AUTOMATIONS.md).
+
+---
+
+## Step 8 (optional): Open the web app
+
+The project includes a local control panel for your browser. It shows rooms, lights, scenes, schedules and bridge details, similar to the Philips Hue app, and lets you manage your Client ID, Client Secret and Hue login.
+
+```bash
+uv run python hue_web.py
+```
+
+Your browser opens `http://localhost:8765/`. Press `Ctrl+C` in the terminal to stop it. The web app runs on your computer only and uses the same login as Claude.
+
+You can also use the web app for steps 5a and 5b: enter the Client ID and Client Secret on the **Settings** page and click **Sign in with Hue**. The page is in English by default; switch the language under **Settings → Display**. Want to look around first without a Hue account? Run `uv run python hue_web.py --demo`.
+
+Details: [WEB_UI.md](WEB_UI.md).
 
 ---
 

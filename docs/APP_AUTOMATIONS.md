@@ -10,6 +10,7 @@ Requires remote mode ([REMOTE_API.md](REMOTE_API.md)), because it uses the CLIP 
 |---|---|
 | `list_app_automations` | List all automations (schedules, wake up, go to sleep, timers, AI behaviors …) with time, days, rooms and actions where readable |
 | `create_app_schedule` | Create a lighting schedule |
+| `update_app_schedule` | Change an existing schedule; only the fields you pass change |
 | `set_app_automation_enabled` | Pause (`false`) or resume (`true`) an automation |
 | `delete_app_automation` | Delete an automation (and the scene hue-mcp created for it) |
 
@@ -26,8 +27,17 @@ Requires remote mode ([REMOTE_API.md](REMOTE_API.md)), because it uses the CLIP 
 | `brightness_percent` | 100 | 1–100, with `action="on"` |
 | `color_temperature` | 2700 | Kelvin 2000–6500, with `action="on"` |
 | `scene` | – | Existing scene name or ID, with `action="scene"` |
-| `randomize_minutes` | none | Random window like the app's "Randomize times" (e.g. `15` = ±7.5 min) |
+| `randomize_minutes` | none | Random window like the app's "Randomize times", centred on the set time (e.g. `45` = up to 22.5 min earlier or later) |
 | `enabled` | `true` | Create active or paused |
+
+### `update_app_schedule`
+
+Takes `automation_id` (UUID from `list_app_automations`) plus any of `name`, `start_time`, `end_time`, `days`, `target`, `action`, `brightness_percent`, `color_temperature`, `scene` and `randomize_minutes`, with the same meaning as above. Everything you leave out stays as it is.
+
+- Works for lighting schedules created by the Hue app or by hue-mcp. Other automation types (wake up, timers, AI behaviors) are refused.
+- Renaming or changing times keeps the schedule's own scene. A new brightness or white tone creates a fresh scene for it and removes the old one if hue-mcp made it.
+- Unknown keys the Hue app stored in the schedule are kept, so the app keeps showing it correctly.
+- `end_time=""` removes the end time; `randomize_minutes=0` turns randomization off.
 
 ## Limitations
 
