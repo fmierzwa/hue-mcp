@@ -817,9 +817,9 @@ function viewBridge(m) {
   const count = (n, key) => `<div><strong>${n}</strong><span>${esc(tn(key, n))}</span></div>`;
   const demo = S.data.mode === "demo";
   return `<header class="page-head"><div><h1>${esc(t("bridge.title"))}</h1>
-      <p class="sub">${esc(b.name || "Hue Bridge")} · ${esc(t(demo ? "bridge.subDemo" : "bridge.subCloud"))}</p></div></header>
+      <p class="sub">${b.name ? `${esc(b.name)} · ` : ""}${esc(t(demo ? "bridge.subDemo" : "bridge.subCloud"))}</p></div></header>
     <dl class="facts list">
-      ${fact("bridge.name", b.name)}
+      ${b.name ? fact("bridge.name", b.name) : ""}
       ${fact("bridge.model", [b.product, b.model && `(${b.model})`].filter(Boolean).join(" "))}
       ${fact("bridge.software", b.software)}
       ${fact("bridge.apiVersion", b.api_version)}

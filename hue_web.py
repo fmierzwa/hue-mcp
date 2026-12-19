@@ -179,6 +179,16 @@ def _scene_colors(scene: dict[str, Any]) -> list[dict[str, Any]]:
     return out[:5]
 
 
+def _bridge_name(name: str | None) -> str | None:
+    """The bridge's own name, or None while it still has the factory name.
+
+    The name shown in the Hue app for a home lives in the Hue account and is not exposed by the
+    bridge, so "Hue Bridge" would only be misleading.
+    """
+    name = (name or "").strip()
+    return None if not name or name.lower() == "hue bridge" else name
+
+
 def _scene_actions(scene: dict[str, Any]) -> list[dict[str, Any]]:
     """What the scene does to each light, so the page can preview it before recalling."""
     out: list[dict[str, Any]] = []
@@ -320,7 +330,7 @@ def build_model(resources: list[dict[str, Any]], bridge_config: dict[str, Any] |
         product = device.get("product_data") or {}
         cfg = bridge_config or {}
         bridge = {
-            "name": cfg.get("name") or (device.get("metadata") or {}).get("name") or "Hue Bridge",
+            "name": _bridge_name(cfg.get("name") or (device.get("metadata") or {}).get("name")),
             "product": product.get("product_name"),
             "model": product.get("model_id"),
             "software": product.get("software_version"),

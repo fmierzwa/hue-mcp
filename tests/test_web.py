@@ -291,3 +291,11 @@ def test_scenes_carry_per_light_actions():
     assert len(savanna["actions"]) == 3
     assert all(a["on"] and "brightness" in a for a in savanna["actions"])
     assert any("xy" in a for a in savanna["actions"]) and any("mirek" in a for a in savanna["actions"])
+
+
+def test_factory_bridge_name_is_hidden():
+    """'Hue Bridge' says nothing; the home name from the Hue app is not on the bridge."""
+    assert hue_web._bridge_name("Hue Bridge") is None
+    assert hue_web._bridge_name(" hue bridge ") is None
+    assert hue_web._bridge_name(None) is None
+    assert hue_web._bridge_name("Attic") == "Attic"
