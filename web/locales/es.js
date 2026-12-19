@@ -50,6 +50,12 @@
   "scene.active": "Activa",
   "scene.forSchedule": "Para una programación",
   "scene.activated": "Escena «{name}» activada.",
+  "scene.hint": "Toca una escena para poner las luces de esta habitación con sus colores y brillo guardados. Pasa el ratón por encima para verla en las luces de abajo. Elige otra escena para cambiar o deshazlo justo después.",
+  "scene.hintAll": "Estas escenas ajustan luces de varias habitaciones a la vez. Puedes deshacerlo justo después.",
+  "scene.allOff": "Apaga las luces",
+  "scene.aria": "Escena {name}: {summary}",
+  "scene.undo": "Deshacer",
+  "scene.undone": "Las luces vuelven a estar como antes de «{name}».",
 
   "light.unreachable": "Inaccesible",
   "light.unreachableHint": "Inaccesible. Comprueba la corriente o el interruptor de pared.",

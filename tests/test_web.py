@@ -281,3 +281,13 @@ def test_demo_sizes_build_valid_homes():
     large = hue_web.DemoBackend("large")
     plugs = [lt for lt in hue_web.build_model(large.resources(), large.bridge_config())["lights"] if not lt["dimmable"]]
     assert len(plugs) == 14
+
+
+def test_scenes_carry_per_light_actions():
+    """The page previews a scene and offers undo from these actions."""
+    b = hue_web.DemoBackend()
+    model = hue_web.build_model(b.resources(), b.bridge_config())
+    savanna = next(s for s in model["scenes"] if s["name"] == "Savanna sunset")
+    assert len(savanna["actions"]) == 3
+    assert all(a["on"] and "brightness" in a for a in savanna["actions"])
+    assert any("xy" in a for a in savanna["actions"]) and any("mirek" in a for a in savanna["actions"])

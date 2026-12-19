@@ -51,6 +51,12 @@
   "scene.active": "Attiva",
   "scene.forSchedule": "Per una programmazione",
   "scene.activated": "Scena «{name}» attivata.",
+  "scene.hint": "Tocca una scena per impostare le luci di questa stanza su colori e luminosità salvati. Passaci sopra per l’anteprima sulle luci qui sotto. Scegli un’altra scena per cambiare, o annulla subito dopo.",
+  "scene.hintAll": "Queste scene impostano le luci di più stanze insieme. Puoi annullare subito dopo.",
+  "scene.allOff": "Spegne le luci",
+  "scene.aria": "Scena {name}: {summary}",
+  "scene.undo": "Annulla",
+  "scene.undone": "Le luci sono tornate com’erano prima di «{name}».",
 
   "light.unreachable": "Non raggiungibile",
   "light.unreachableHint": "Non raggiungibile. Controlla l'alimentazione o l'interruttore a muro.",

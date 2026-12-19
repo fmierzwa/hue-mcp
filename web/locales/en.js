@@ -51,6 +51,12 @@
   "scene.active": "Active",
   "scene.forSchedule": "For a schedule",
   "scene.activated": "Scene “{name}” activated.",
+  "scene.hint": "A scene sets this room’s lights to saved colours and brightness. Hover to preview it below, pick another to switch, undo right after.",
+  "scene.hintAll": "These scenes set lights in several rooms at once. You can undo right after.",
+  "scene.allOff": "Turns the lights off",
+  "scene.aria": "Scene {name}: {summary}",
+  "scene.undo": "Undo",
+  "scene.undone": "Lights are back to how they were before “{name}”.",
 
   "light.unreachable": "Unreachable",
   "light.unreachableHint": "Unreachable. Check the power or the wall switch.",

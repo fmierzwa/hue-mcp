@@ -50,6 +50,12 @@
   "scene.active": "已激活",
   "scene.forSchedule": "用于日程",
   "scene.activated": "已激活场景“{name}”。",
+  "scene.hint": "点按场景，将此房间的灯设为其保存的颜色和亮度。将鼠标悬停可在下方灯具上预览。选择其他场景即可切换，也可以随后立即撤销。",
+  "scene.hintAll": "这些场景会同时设置多个房间的灯。之后可以立即撤销。",
+  "scene.allOff": "关闭灯",
+  "scene.aria": "场景 {name}：{summary}",
+  "scene.undo": "撤销",
+  "scene.undone": "灯已恢复到“{name}”之前的状态。",
 
   "light.unreachable": "无法访问",
   "light.unreachableHint": "无法访问。请检查电源或墙壁开关。",

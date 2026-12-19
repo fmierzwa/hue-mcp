@@ -50,6 +50,12 @@
   "scene.active": "Active",
   "scene.forSchedule": "Pour un programme",
   "scene.activated": "Scène « {name} » activée.",
+  "scene.hint": "Touchez une scène pour régler les lampes de cette pièce sur ses couleurs et sa luminosité enregistrées. Survolez-la pour l’aperçu sur les lampes ci-dessous. Choisissez une autre scène pour changer, ou annulez juste après.",
+  "scene.hintAll": "Ces scènes règlent des lampes de plusieurs pièces à la fois. Vous pouvez annuler juste après.",
+  "scene.allOff": "Éteint les lampes",
+  "scene.aria": "Scène {name} : {summary}",
+  "scene.undo": "Annuler",
+  "scene.undone": "Les lampes sont revenues à leur état d’avant « {name} ».",
 
   "light.unreachable": "Inaccessible",
   "light.unreachableHint": "Inaccessible. Vérifiez l’alimentation ou l’interrupteur mural.",

@@ -51,6 +51,12 @@
   "scene.active": "Ativa",
   "scene.forSchedule": "Para uma programação",
   "scene.activated": "Cena “{name}” ativada.",
+  "scene.hint": "Toque numa cena para pôr as luzes deste cômodo nas cores e no brilho salvos. Passe o mouse para ver a prévia nas luzes abaixo. Escolha outra cena para trocar ou desfaça logo em seguida.",
+  "scene.hintAll": "Estas cenas ajustam luzes de vários cômodos de uma vez. Você pode desfazer logo em seguida.",
+  "scene.allOff": "Apaga as luzes",
+  "scene.aria": "Cena {name}: {summary}",
+  "scene.undo": "Desfazer",
+  "scene.undone": "As luzes voltaram a como estavam antes de “{name}”.",
 
   "light.unreachable": "Inacessível",
   "light.unreachableHint": "Inacessível. Verifique a energia ou o interruptor de parede.",

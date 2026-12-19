@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Web app: ten languages (English default, German, Spanish, French, Portuguese, Italian, Chinese, Japanese, Russian, Arabic with right-to-left layout), chosen under Settings
 - Web app: three themes (Carmine, Amber, Slate) in light and dark, following the system by default; glass surfaces, flat accent buttons, wide iOS-style switches and capsule slider knobs; floating tab bar at phone width; respects *Reduce motion* and *Reduce transparency*
 - Web app: bridge name and a three-dot connection status in the sidebar
+- Web app: scenes explain themselves: tiles show lights and brightness, hover previews the result on the light list, the active scene has a check mark, and an **Undo** button restores the lights after activating one
+- Web app: the selected room has a clear ring and the whole card is clickable
 - README and docs with preview screenshots from demo mode
 - Web app: note on Automations that the Hue app's AI automations are not supported, hidden with *Don't show this again*
 - `--demo large` (30+ lights, 14 smart plugs, 10 rooms) and `--demo empty` to check layouts with many devices and with none

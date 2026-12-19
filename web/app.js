@@ -540,11 +540,24 @@ function roomCard(g) {
   </article>`;
 }
 
+/* What a scene does, in one line: how many lights it sets and how bright. */
+function sceneSummary(s) {
+  const acts = s.actions || [];
+  if (!acts.length) return s.schedule_scene ? t("scene.forSchedule") : "";
+  const on = acts.filter((a) => a.on);
+  if (!on.length) return t("scene.allOff");
+  const bri = on.filter((a) => typeof a.brightness === "number");
+  const parts = [tn("count.lights", acts.length)];
+  if (bri.length) parts.push(`${round(bri.reduce((x, a) => x + a.brightness, 0) / bri.length)} %`);
+  return parts.join(" · ");
+}
+
 function sceneButton(s) {
-  const note = s.active ? t("scene.active") : s.schedule_scene ? t("scene.forSchedule") : "";
-  return `<button type="button" class="scene ${s.active ? "is-active" : ""}" data-act="recall-scene" data-id="${s.id}" data-key="sc-${s.id}" data-paint="scene:${s.id}" aria-pressed="${s.active}" ${S.busy.has("sc-" + s.id) ? 'aria-busy="true"' : ""}>
+  const summary = sceneSummary(s);
+  const note = s.active ? `${icon("check")}${esc(t("scene.active"))}` : esc(summary);
+  return `<button type="button" class="scene ${s.active ? "is-active" : ""}" data-act="recall-scene" data-id="${s.id}" data-key="sc-${s.id}" data-paint="scene:${s.id}" aria-pressed="${s.active}" aria-label="${esc(t("scene.aria", { name: s.name, summary }))}" ${S.busy.has("sc-" + s.id) ? 'aria-busy="true"' : ""}>
     <span class="scene-swatch" aria-hidden="true"></span>
-    <span class="scene-text"><span class="scene-name">${esc(s.name)}</span>${note ? `<span class="scene-note">${esc(note)}</span>` : ""}</span>
+    <span class="scene-text" aria-hidden="true"><span class="scene-name">${esc(s.name)}</span>${note ? `<span class="scene-note">${note}</span>` : ""}</span>
   </button>`;
 }
 
@@ -608,7 +621,7 @@ function roomDetail(g) {
       <p class="meta">${esc(t(g.type === "zone" ? "room.zone" : "room.room"))} · ${esc(tn("count.lights", lights.length))}</p>
     </div></div>
     <h3 class="section-title">${esc(t("detail.scenes"))}</h3>
-    ${scenes.length ? `<div class="scenes">${scenes.map(sceneButton).join("")}</div>`
+    ${scenes.length ? `<p class="meta scene-hint">${esc(t("scene.hint"))}</p><div class="scenes">${scenes.map(sceneButton).join("")}</div>`
       : `<p class="meta">${esc(t(g.type === "zone" ? "detail.noScenesZone" : "detail.noScenesRoom"))}</p>`}
     <h3 class="section-title section-gap">${esc(t("detail.lights"))}</h3>
     ${lights.length ? `<ul class="lights">${lights.map(lightRow).join("")}</ul>` : `<p class="meta">${esc(t("detail.noLights"))}</p>`}`;
@@ -642,7 +655,7 @@ function viewHome(m) {
       </div>
       <section class="detail" id="detail" aria-labelledby="detail-title">${roomDetail(groupById(S.room))}</section>
     </div>
-    ${homeScenes.length ? `<section class="section-gap" aria-labelledby="home-scenes"><h2 class="section-title" id="home-scenes">${esc(t("home.homeScenes"))}</h2><div class="scenes">${homeScenes.map(sceneButton).join("")}</div></section>` : ""}`;
+    ${homeScenes.length ? `<section class="section-gap" aria-labelledby="home-scenes"><h2 class="section-title" id="home-scenes">${esc(t("home.homeScenes"))}</h2><p class="meta scene-hint">${esc(t("scene.hintAll"))}</p><div class="scenes">${homeScenes.map(sceneButton).join("")}</div></section>` : ""}`;
 }
 
 /* Automations ----------------------------------------------------------------------- */
@@ -1063,12 +1076,97 @@ function updateRailStatus() {
 }
 
 let toastTimer = null;
-function toast(message, error = false) {
-  toastEl.textContent = message;
+function toast(message, error = false, action = null) {
+  toastEl.textContent = "";
+  const text = document.createElement("span");
+  text.textContent = message;
+  toastEl.append(text);
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "toast-action";
+    b.innerHTML = icon("undo");
+    b.append(document.createTextNode(action.label));
+    b.addEventListener("click", () => { toastEl.classList.remove("is-visible"); clearTimeout(toastTimer); action.run(); }, { once: true });
+    toastEl.append(b);
+  }
   toastEl.classList.toggle("is-error", error);
+  toastEl.classList.toggle("has-action", !!action);
   toastEl.classList.add("is-visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove("is-visible"), error ? 6500 : 3200);
+  toastTimer = setTimeout(() => toastEl.classList.remove("is-visible"), action ? 9000 : error ? 6500 : 3200);
+}
+
+/* --- scenes: preview and undo ------------------------------------------------------------ */
+
+/* The lights a scene touches, as they are right now, so "Undo" can put them back. */
+function snapshotLights(s) {
+  return (s.actions || []).map((a) => lightById(a.light)).filter((l) => l && l.reachable)
+    .map((l) => ({ id: l.id, on: l.on, brightness: l.brightness, mirek: l.mirek, xy: l.has_color ? l.xy : null }));
+}
+
+/* Show the scene's result right away; the next refresh confirms it from the bridge. */
+function applySceneLocal(s) {
+  for (const a of s.actions || []) {
+    const l = lightById(a.light);
+    if (!l || !l.reachable) continue;
+    const body = { on: a.on };
+    if (a.on && typeof a.brightness === "number" && l.dimmable) body.brightness = a.brightness;
+    if (a.on && a.mirek) body.mirek = a.mirek;
+    else if (a.on && a.xy && l.has_color) body.xy = a.xy;
+    applyLightLocal(l.id, body);
+  }
+}
+
+/* Puts each light back. The bridge then reports no scene as active, and neither does the page. */
+function undoScene(s, before) {
+  for (const b of before) {
+    const body = { on: b.on };
+    if (b.on) {
+      if (typeof b.brightness === "number" && b.brightness >= 1) body.brightness = round(b.brightness);
+      if (b.mirek) body.mirek = b.mirek;
+      else if (b.xy) body.xy = b.xy;
+    }
+    setLight(b.id, body, "undo-" + b.id);
+  }
+  s.active = false;
+  render();
+  toast(t("scene.undone", { name: s.name }));
+}
+
+/* Hovering or focusing a scene shows on the light list what it would do, without sending anything. */
+function previewScene(s) {
+  clearPreview();
+  for (const a of s.actions || []) {
+    const row = main.querySelector(`[data-paint="light:${CSS.escape(a.light)}"]`);
+    const l = lightById(a.light);
+    if (!row || !l) continue;
+    row.classList.add("is-preview");
+    const sw = row.querySelector(".light-swatch");
+    const status = row.querySelector("[data-status]");
+    if (a.on) {
+      const c = a.mirek ? mirekToRgb(a.mirek) : a.xy ? xyToRgb(a.xy.x, a.xy.y) : lightRgb(l);
+      const bri = typeof a.brightness === "number" ? a.brightness : l.brightness;
+      sw.style.setProperty("--sw", rgb(mix(GROUND, c, 0.35 + 0.65 * (bri / 100))));
+      sw.style.setProperty("--sw-glow", rgb(c, 0.25 + 0.5 * (bri / 100)));
+      if (status) status.textContent = "→ " + lightStatus({ ...l, on: true, brightness: bri, mirek: a.mirek || null, xy: a.xy || l.xy });
+    } else {
+      sw.style.setProperty("--sw", OFF_SWATCH);
+      sw.style.setProperty("--sw-glow", "transparent");
+      if (status) status.textContent = "→ " + t("light.off");
+    }
+  }
+  S.previewing = s.id;
+}
+
+function clearPreview() {
+  if (!S.previewing) return;
+  S.previewing = null;
+  for (const row of main.querySelectorAll(".light.is-preview")) {
+    row.classList.remove("is-preview");
+    const l = lightById(row.dataset.paint.split(":")[1]);
+    if (l) paintLight(row, l);
+  }
 }
 
 /* --- actions --------------------------------------------------------------------------- */
@@ -1187,8 +1285,18 @@ main.addEventListener("click", async (e) => {
       for (const g of S.model.groups) if (g.scenes.includes(id)) for (const sid of g.scenes) { const o = sceneById(sid); if (o) o.active = sid === id; }
       s.active = true;
       S.enter.add(`.scene[data-id="${CSS.escape(id)}"]`);
+      const before = snapshotLights(s);
+      clearPreview();
+      applySceneLocal(s);
+      s.active = true; // applying light changes clears active scenes; this one is the cause
       render();
-      quietly(send("POST", `/api/scenes/${id}/recall`, {}, "sc-" + id).then(() => toast(t("scene.activated", { name: s.name }))));
+      quietly(send("POST", `/api/scenes/${id}/recall`, {}, "sc-" + id).then(() => {
+        scheduleRefresh(1500);
+        toast(t("scene.activated", { name: s.name }), false, before.length ? {
+          label: t("scene.undo"),
+          run: () => undoScene(s, before),
+        } : null);
+      }));
       break;
     }
     case "home-toggle": {
@@ -1439,6 +1547,19 @@ main.addEventListener("submit", (e) => {
 });
 
 main.addEventListener("pointerdown", (e) => { if (e.target.matches('input[type="range"]')) S.dragging = true; });
+main.addEventListener("pointerover", (e) => {
+  const tile = e.target.closest?.("#detail .scene");
+  if (tile && S.previewing !== tile.dataset.id && e.pointerType !== "touch") { const s = sceneById(tile.dataset.id); if (s && !s.active) previewScene(s); }
+});
+main.addEventListener("pointerout", (e) => {
+  const tile = e.target.closest?.("#detail .scene");
+  if (tile && !tile.contains(e.relatedTarget)) clearPreview();
+});
+main.addEventListener("focusin", (e) => {
+  const tile = e.target.closest?.("#detail .scene");
+  if (tile && S.keyboard) { const s = sceneById(tile.dataset.id); if (s && !s.active) previewScene(s); }
+});
+main.addEventListener("focusout", (e) => { if (e.target.closest?.("#detail .scene")) clearPreview(); });
 window.addEventListener("pointerup", () => {
   if (!S.dragging) return;
   S.dragging = false;

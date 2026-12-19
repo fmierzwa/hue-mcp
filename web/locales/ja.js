@@ -50,6 +50,12 @@
   "scene.active": "使用中",
   "scene.forSchedule": "スケジュール用",
   "scene.activated": "シーン「{name}」を有効にしました。",
+  "scene.hint": "シーンをタップすると、この部屋の照明が保存された色と明るさになります。マウスを重ねると下の照明でプレビューできます。別のシーンを選べば切り替わり、直後なら元に戻せます。",
+  "scene.hintAll": "これらのシーンは複数の部屋の照明をまとめて設定します。直後なら元に戻せます。",
+  "scene.allOff": "照明を消します",
+  "scene.aria": "シーン {name}：{summary}",
+  "scene.undo": "元に戻す",
+  "scene.undone": "照明を「{name}」の前の状態に戻しました。",
 
   "light.unreachable": "接続できません",
   "light.unreachableHint": "接続できません。電源または壁のスイッチを確認してください。",

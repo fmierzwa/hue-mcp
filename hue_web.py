@@ -179,6 +179,25 @@ def _scene_colors(scene: dict[str, Any]) -> list[dict[str, Any]]:
     return out[:5]
 
 
+def _scene_actions(scene: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the scene does to each light, so the page can preview it before recalling."""
+    out: list[dict[str, Any]] = []
+    for a in scene.get("actions", []):
+        target = a.get("target") or {}
+        if target.get("rtype") != "light":
+            continue
+        act = a.get("action") or {}
+        item: dict[str, Any] = {"light": target.get("rid"), "on": bool((act.get("on") or {}).get("on", True))}
+        if "brightness" in (act.get("dimming") or {}):
+            item["brightness"] = round(float(act["dimming"]["brightness"]), 1)
+        if (act.get("color_temperature") or {}).get("mirek"):
+            item["mirek"] = act["color_temperature"]["mirek"]
+        elif (act.get("color") or {}).get("xy"):
+            item["xy"] = act["color"]["xy"]
+        out.append(item)
+    return out
+
+
 def build_model(resources: list[dict[str, Any]], bridge_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Turn the bridge's CLIP v2 resources into what the page shows. Contains no secrets."""
     by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -239,6 +258,7 @@ def build_model(resources: list[dict[str, Any]], bridge_config: dict[str, Any] |
             "group": (s.get("group") or {}).get("rid"),
             "active": status not in ("inactive", None),
             "colors": _scene_colors(s),
+            "actions": _scene_actions(s),
             "schedule_scene": (s.get("metadata") or {}).get("appdata") == automations.SCENE_APPDATA,
         })
     scenes.sort(key=lambda s: s["name"].lower())

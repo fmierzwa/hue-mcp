@@ -50,6 +50,12 @@
   "scene.active": "Aktiv",
   "scene.forSchedule": "Für einen Zeitplan",
   "scene.activated": "Szene „{name}“ aktiviert.",
+  "scene.hint": "Eine Szene stellt die Lampen dieses Raums auf gespeicherte Farben und Helligkeit. Mit der Maus darüber siehst du die Vorschau unten. Eine andere Szene schaltet um, direkt danach kannst du es rückgängig machen.",
+  "scene.hintAll": "Diese Szenen stellen Lampen in mehreren Räumen auf einmal. Direkt danach kannst du es rückgängig machen.",
+  "scene.allOff": "Schaltet die Lampen aus",
+  "scene.aria": "Szene {name}: {summary}",
+  "scene.undo": "Rückgängig",
+  "scene.undone": "Die Lampen sind wieder wie vor „{name}“.",
 
   "light.unreachable": "Nicht erreichbar",
   "light.unreachableHint": "Nicht erreichbar. Strom oder Wandschalter prüfen.",
