@@ -13,16 +13,16 @@
 
 Claude turns these into calls to this MCP server. Schedules are saved on the bridge in the Hue app's own format, so they run while your computer is off and you can see and change them in the **Philips Hue app**.
 
-![The web app: rooms painted in their current light, scenes and per-light controls](docs/images/home-dark.png)
+![The web app: rooms painted in their current light, scenes and per-light controls](docs/images/home-dark.jpg)
 
 <table>
 <tr>
-<td width="68%"><img src="docs/images/automations-dark.png" alt="Automations: Hue app lighting schedules with pause, edit and delete"></td>
+<td width="68%"><img src="docs/images/automations-dark.jpg" alt="Automations: Hue app lighting schedules with pause, edit and delete"></td>
 <td width="32%"><img src="docs/images/mobile-dark.jpg" alt="The web app at phone width with a floating tab bar"></td>
 </tr>
 <tr>
-<td><img src="docs/images/home-light.png" alt="Light mode"></td>
-<td><img src="docs/images/settings-light.png" alt="Settings: connection status, developer app, theme, mode and language"></td>
+<td><img src="docs/images/settings-dark.jpg" alt="Settings: connection status, developer app, theme, mode and language"></td>
+<td><img src="docs/images/bridge-dark.jpg" alt="Bridge: model, software, time zone and what is connected"></td>
 </tr>
 </table>
 
@@ -33,7 +33,7 @@ Claude turns these into calls to this MCP server. Schedules are saved on the bri
 | **Claude connector (MCP server)** | 28 tools: switch, dim and colour single lights, rooms and zones; recall and create scenes; effects; find lights by name; create, **edit**, pause and delete Hue app schedules. Works in Claude Desktop, Claude Code and any MCP client. |
 | **From anywhere** | Remote mode uses the Hue Remote API with your own developer app. Pairing happens through the cloud, so you never press the bridge button. A local-network mode is still there. |
 | **Schedules the Hue app understands** | Lighting schedules with start and end time, weekdays, brightness and white tone or a scene, plus "randomize times" for away mode. They show up in the Hue app under *Automations* and can be edited there or from Claude. |
-| **Web app** | `uv run python hue_web.py` opens a local control panel: rooms in their current light, sliders with exact number entry, scenes, schedules, bridge details, connection status and key management. Three themes (Carmine, Amber, Slate), light and dark mode, ten languages. Runs on `127.0.0.1` only. |
+| **Web app** | `uv run python hue_web.py` opens a local control panel: rooms in their current light, sliders with exact number entry, scenes, schedules, bridge details, connection status and key management. Three themes (Carmine, shown here, Amber and Slate), light and dark mode, ten languages. Runs on `127.0.0.1` only. |
 | **Locked down** | Secrets stay in `~/.hue-mcp/` with owner-only permissions; tokens refresh themselves; the bridge key never appears in logs, errors or the browser. |
 
 > **Fork notice:** this project started as a fork of [thomasrohde/hue-mcp](https://github.com/thomasrohde/hue-mcp) by Thomas Rohde (MIT). Remote mode, Hue app schedules, the web app and the security work were added here.

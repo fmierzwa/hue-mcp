@@ -267,3 +267,17 @@ def test_theme_script_is_served_before_styles(server: Any) -> None:
     assert page.index(b'src="/theme.js"') < page.index(b'href="/app.css"'), "no flash of the wrong theme"
     status, headers, body = request(server, "GET", "/theme.js")
     assert status == 200 and b"prefers-color-scheme" in body
+
+
+def test_demo_sizes_build_valid_homes():
+    """The large home (with on/off plugs) and the empty home both turn into a view model."""
+    for size in hue_web.DEMO_SIZES:
+        backend = hue_web.DemoBackend(size)
+        model = hue_web.build_model(backend.resources(), backend.bridge_config())
+        if size == "empty":
+            assert model["lights"] == [] and model["groups"] == []
+        else:
+            assert model["lights"]
+    large = hue_web.DemoBackend("large")
+    plugs = [lt for lt in hue_web.build_model(large.resources(), large.bridge_config())["lights"] if not lt["dimmable"]]
+    assert len(plugs) == 14

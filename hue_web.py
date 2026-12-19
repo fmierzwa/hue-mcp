@@ -384,19 +384,30 @@ def _demo_id(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "hue-mcp-demo/" + name))
 
 
-def demo_resources() -> list[dict[str, Any]]:
-    """A made-up home for --demo and the tests."""
+DEMO_SIZES = ("small", "large", "empty")
+
+
+def demo_resources(size: str = "small") -> list[dict[str, Any]]:
+    """A made-up home for --demo and the tests.
+
+    small: a typical flat. large: many rooms, lights, on/off plugs, scenes and schedules, to see
+    how the layout copes. empty: a freshly paired bridge with nothing set up yet.
+    """
     res: list[dict[str, Any]] = []
 
     def light(key: str, name: str, archetype: str, on: bool, brightness: float, *,
               mirek: int | None = None, xy: dict[str, float] | None = None,
-              color: bool = True, ct: bool = True, connected: bool = True) -> str:
+              color: bool = True, ct: bool = True, connected: bool = True, dim: bool = True) -> str:
         device, lid, zc = _demo_id("device/" + key), _demo_id("light/" + key), _demo_id("zigbee/" + key)
         lt: dict[str, Any] = {
             "id": lid, "type": "light", "owner": {"rid": device, "rtype": "device"},
             "metadata": {"name": name, "archetype": archetype},
-            "on": {"on": on}, "dimming": {"brightness": brightness, "min_dim_level": 0.2},
+            "on": {"on": on},
         }
+        if not dim:  # a smart plug: on/off only
+            color = ct = False
+        else:
+            lt["dimming"] = {"brightness": brightness, "min_dim_level": 0.2}
         if ct:
             lt["color_temperature"] = {
                 "mirek": mirek or 366, "mirek_valid": xy is None,
@@ -407,7 +418,7 @@ def demo_resources() -> list[dict[str, Any]]:
         res.append(lt)
         res.append({
             "id": device, "type": "device", "metadata": {"name": name, "archetype": archetype},
-            "product_data": {"product_name": "Hue light", "model_id": "DEMO"},
+            "product_data": {"product_name": "Hue smart plug" if not dim else "Hue light", "model_id": "DEMO"},
             "services": [{"rid": lid, "rtype": "light"}, {"rid": zc, "rtype": "zigbee_connectivity"}],
         })
         res.append({
@@ -450,6 +461,31 @@ def demo_resources() -> list[dict[str, Any]]:
         })
         return sid
 
+    def bridge() -> None:
+        bridge_device = _demo_id("device/bridge")
+        res.append({"id": bridge_device, "type": "device", "metadata": {"name": "Hue Bridge", "archetype": "bridge_v3"},
+                    "product_data": {"product_name": "Hue Bridge", "model_id": "BSB003",
+                                     "software_version": "6.7.2071656000"},
+                    "services": [{"rid": _demo_id("bridge"), "rtype": "bridge"}]})
+        res.append({"id": _demo_id("bridge"), "type": "bridge", "owner": {"rid": bridge_device, "rtype": "device"},
+                    "bridge_id": "001788fffe0d3m0", "time_zone": {"time_zone": "Europe/Berlin"}})
+
+    def home(rooms: list[str]) -> str:
+        home_id, home_gl = _demo_id("bridge_home"), _demo_id("grouped_light/home")
+        res.append({"id": home_id, "type": "bridge_home",
+                    "children": [{"rid": g, "rtype": "room"} for g in rooms],
+                    "services": [{"rid": home_gl, "rtype": "grouped_light"}]})
+        res.append({"id": home_gl, "type": "grouped_light", "owner": {"rid": home_id, "rtype": "bridge_home"},
+                    "on": {"on": False}, "dimming": {"brightness": 0}})
+        return home_id
+
+    if size == "empty":
+        home([])
+        res.append({"id": automations.SCHEDULE_SCRIPT_ID, "type": "behavior_script", "metadata": {"name": "Schedule"}})
+        bridge()
+        _sync_demo_groups(res)
+        return res
+
     floor = light("floor", "Floor lamp", "floor_shade", True, 72, xy={"x": 0.5267, "y": 0.4133})
     ceiling = light("ceiling", "Ceiling light", "ceiling_round", True, 60, mirek=370, color=False)
     reading = light("reading", "Reading light", "table_shade", False, 40, xy={"x": 0.2151, "y": 0.1172})
@@ -466,12 +502,52 @@ def demo_resources() -> list[dict[str, Any]]:
         {"rid": floor, "rtype": "light"}, {"rid": ceiling, "rtype": "light"}, {"rid": counter, "rtype": "light"},
     ])
 
-    home_id, home_gl = _demo_id("bridge_home"), _demo_id("grouped_light/home")
-    res.append({"id": home_id, "type": "bridge_home",
-                "children": [{"rid": g, "rtype": "room"} for g in (living, kitchen, bedroom, office)],
-                "services": [{"rid": home_gl, "rtype": "grouped_light"}]})
-    res.append({"id": home_gl, "type": "grouped_light", "owner": {"rid": home_id, "rtype": "bridge_home"},
-                "on": {"on": False}, "dimming": {"brightness": 0}})
+    rooms = [living, kitchen, bedroom, office]
+    extra_lights: list[str] = []
+    if size == "large":
+        # More rooms, more lights and the on/off plugs many homes have.
+        plugs = [
+            ("plug-tree", "Christmas tree", "living"), ("plug-tv", "TV backlight", "living"),
+            ("plug-speaker", "Speaker", "living"), ("plug-coffee", "Coffee machine", "kitchen"),
+            ("plug-kettle", "Kettle", "kitchen"), ("plug-radio", "Kitchen radio", "kitchen"),
+            ("plug-fan", "Fan", "guest"), ("plug-heater", "Space heater", "guest"),
+            ("plug-dehum", "Dehumidifier", "basement"), ("plug-freezer", "Freezer light", "basement"),
+            ("plug-pump", "Garden fountain pump", "garden"), ("plug-string", "String lights", "garden"),
+            ("plug-xmas", "Outdoor Christmas lights with a long name", "garden"),
+            ("plug-printer", "3D printer", "office2"),
+        ]
+        by_room: dict[str, list[dict[str, str]]] = {}
+        for i, (key, name, room) in enumerate(plugs):
+            extra_lights.append(light(key, name, "plug", i % 3 == 0, 100, dim=False, connected=key != "plug-freezer"))
+            by_room.setdefault(room, []).append(dev(key))
+        more = [
+            ("hall1", "Hallway spot 1", "hallway", True, 40, {"mirek": 400, "color": False}),
+            ("hall2", "Hallway spot 2", "hallway", True, 40, {"mirek": 400, "color": False}),
+            ("hall3", "Hallway spot 3", "hallway", False, 40, {"mirek": 400, "color": False}),
+            ("strip", "Desk light strip", "office2", True, 55, {"xy": {"x": 0.17, "y": 0.7}}),
+            ("spot1", "Office spot", "office2", True, 90, {"mirek": 250, "color": False}),
+            ("kid1", "Night light", "kids", True, 8, {"xy": {"x": 0.3, "y": 0.15}}),
+            ("kid2", "Ceiling", "kids", False, 70, {"mirek": 330, "color": False}),
+            ("out1", "Path light 1", "garden", True, 100, {"mirek": 370, "color": False}),
+            ("out2", "Path light 2", "garden", True, 100, {"mirek": 370, "color": False}),
+            ("out3", "Wall lantern", "garden", False, 80, {"mirek": 450, "color": False}),
+            ("out4", "Terrace", "garden", True, 65, {"xy": {"x": 0.55, "y": 0.4}}),
+        ]
+        for key, name, room, on, bri, kw in more:
+            extra_lights.append(light(key, name, "sultan_bulb", on, bri, **kw))
+            by_room.setdefault(room, []).append(dev(key))
+        names = {"hallway": ("Hallway", "hallway"), "office2": ("Office", "office"), "kids": ("Kids' room", "kids_bedroom"),
+                 "garden": ("Garden", "garden"), "guest": ("Guest room", "guest_room"), "basement": ("Basement", "other")}
+        for room in ("living", "kitchen"):
+            target = next(r for r in res if r["id"] == (living if room == "living" else kitchen))
+            target["children"].extend(by_room.pop(room))
+        for key, (name, archetype) in names.items():
+            rooms.append(group("room", key, name, archetype, by_room[key]))
+        group("zone", "upstairs", "Upstairs", "upstairs", [{"rid": left, "rtype": "light"}, {"rid": right, "rtype": "light"},
+                                                         {"rid": desk, "rtype": "light"}])
+        group("zone", "outside", "Outside", "garden", [{"rid": lid, "rtype": "light"} for lid in extra_lights[-4:]])
+
+    home_id = home(rooms)
 
     warm = {"color_temperature": {"mirek": 447}, "dimming": {"brightness": 56}}
     cool = {"color_temperature": {"mirek": 233}, "dimming": {"brightness": 100}}
@@ -491,6 +567,11 @@ def demo_resources() -> list[dict[str, Any]]:
                    [(lid, {"color_temperature": {"mirek": 370}, "dimming": {"brightness": 100}})
                     for lid in (floor, ceiling, reading, counter, left, right, desk)],
                    appdata=automations.SCENE_APPDATA)
+    if size == "large":
+        for i, name in enumerate(["Read", "Dimmed", "Nightlight", "Energize", "Tokyo", "Arctic aurora",
+                                  "Spring blossom", "Movie night with friends and popcorn"]):
+            scene(f"living-{i}", name, living, "room",
+                  [(floor, {"color": {"xy": {"x": 0.2 + i * 0.05, "y": 0.2 + i * 0.03}}, "dimming": {"brightness": 60}})])
 
     ai_script = _demo_id("script/ai")
     res.append({"id": automations.SCHEDULE_SCRIPT_ID, "type": "behavior_script", "metadata": {"name": "Schedule"}})
@@ -524,13 +605,26 @@ def demo_resources() -> list[dict[str, Any]]:
         "status": "running", "metadata": {"name": "Holiday light plan"}, "configuration": {"session": "demo"},
     })
 
-    bridge_device = _demo_id("device/bridge")
-    res.append({"id": bridge_device, "type": "device", "metadata": {"name": "Hue Bridge", "archetype": "bridge_v3"},
-                "product_data": {"product_name": "Hue Bridge", "model_id": "BSB003",
-                                 "software_version": "6.7.2071656000"},
-                "services": [{"rid": _demo_id("bridge"), "rtype": "bridge"}]})
-    res.append({"id": _demo_id("bridge"), "type": "bridge", "owner": {"rid": bridge_device, "rtype": "device"},
-                "bridge_id": "001788fffe0d3m0", "time_zone": {"time_zone": "Europe/Berlin"}})
+    if size == "large":
+        for i, (name, start, end, days) in enumerate([
+            ("Morning kitchen", "06:30", "08:00", automations.DAYS[:5]),
+            ("Garden lights at dusk", "16:30", "23:00", automations.DAYS),
+            ("Weekend lie-in", "09:00", None, automations.DAYS[5:]),
+            ("Hallway at night, very dim so nobody trips on the stairs", "23:00", "06:00", automations.DAYS),
+            ("Office focus", "08:30", "12:30", ["monday", "wednesday", "friday"]),
+            ("Once: party", "19:00", "02:00", []),
+        ]):
+            when: dict[str, Any] = {"start_at": tp(start), "recurrence_days": days}
+            if end:
+                when["end_at"] = tp(end)
+            res.append({
+                "id": _demo_id(f"auto/large-{i}"), "type": "behavior_instance", "script_id": automations.SCHEDULE_SCRIPT_ID,
+                "enabled": i % 4 != 3, "status": "running", "metadata": {"name": name[:32]},
+                "configuration": {"where": [{"group": {"rid": home_id, "rtype": "bridge_home"}}], "when_extended": when,
+                                  "what": [{"group": {"rid": home_id, "rtype": "bridge_home"},
+                                            "recall": {"rid": bright, "rtype": "scene"}}]},
+            })
+    bridge()
     _sync_demo_groups(res)
     return res
 
@@ -550,7 +644,9 @@ def _sync_demo_groups(res: list[dict[str, Any]]) -> None:
         on = [lt for lt in lights if lt["on"]["on"]]
         gl = index[g["services"][0]["rid"]]
         gl["on"] = {"on": bool(on)}
-        gl["dimming"] = {"brightness": round(sum(lt["dimming"]["brightness"] for lt in on) / len(on), 1) if on else 0}
+        dimmed = [lt for lt in on if "dimming" in lt]
+        gl["dimming"] = {"brightness": round(sum(lt["dimming"]["brightness"] for lt in dimmed) / len(dimmed), 1)
+                         if dimmed else (100 if on else 0)}
 
 
 class DemoBackend:
@@ -558,8 +654,8 @@ class DemoBackend:
 
     mode = "demo"
 
-    def __init__(self) -> None:
-        self.res = demo_resources()
+    def __init__(self, size: str = "small") -> None:
+        self.res = demo_resources(size)
         self.lock = threading.Lock()
         self.access = {"client_id": "demo-client-id-1234", "client_secret_set": True,
                        "signed_in": True, "paired": True}
@@ -589,7 +685,7 @@ class DemoBackend:
     def _apply(self, light: dict[str, Any], body: dict[str, Any]) -> None:
         if "on" in body:
             light["on"] = dict(body["on"])
-        if "dimming" in body:
+        if "dimming" in body and "dimming" in light:
             light["dimming"]["brightness"] = body["dimming"]["brightness"]
         if "color_temperature" in body and "color_temperature" in light:
             light["color_temperature"]["mirek"] = body["color_temperature"]["mirek"]
@@ -930,11 +1026,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Local web control panel for hue-mcp")
     parser.add_argument("--port", type=int, default=hue_remote.CALLBACK_PORT,
                         help=f"port on 127.0.0.1 (default {hue_remote.CALLBACK_PORT}, needed for the Hue login)")
-    parser.add_argument("--demo", action="store_true", help="show a made-up home instead of your bridge")
+    parser.add_argument("--demo", nargs="?", const="small", choices=DEMO_SIZES,
+                        help="show a made-up home instead of your bridge: small (default), large or empty")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     args = parser.parse_args(argv)
 
-    backend = DemoBackend() if args.demo else CloudBackend()
+    backend = DemoBackend(args.demo) if args.demo else CloudBackend()
     try:
         server = make_server(backend, args.port)
     except OSError as exc:

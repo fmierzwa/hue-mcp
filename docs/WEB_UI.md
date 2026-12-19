@@ -2,23 +2,26 @@
 
 `hue_web.py` is a small control panel for your browser. It covers the everyday screens of the Philips Hue app and uses the same Hue Cloud connection as the MCP server, so whatever you do here, Claude sees, and the other way round.
 
-![Home in dark mode](images/home-dark.png)
+![Home in dark mode](images/home-dark.jpg)
 
 | Page | What you can do |
 |---|---|
 | **Home** | Rooms and zones as cards in their current light colour. Switch a room on or off and set its brightness with the slider or by typing a number (0 switches it off). Activate scenes. Per light: on/off, brightness, white tone (2000–6500 K) and colour. **Turn all off** switches everything off. |
-| **Automations** | All Hue app automations in one list: lighting schedules from the Hue app and from Claude, plus the app's other kinds. Pause and resume, **edit** and delete (after a confirmation). **New schedule +** opens the form above the list: name, room or all lights, start and optional end, weekdays (with *Select all / Clear all*, *Weekdays*, *Weekend*), white light or scene, and an optional random shift of up to ±30 min. New and edited schedules show up in the Philips Hue app. |
+| **Automations** | All Hue app automations in one list (a note explains that the Hue app's AI automations can only be paused or deleted; *Don't show this again* hides it): lighting schedules from the Hue app and from Claude, plus the app's other kinds. Pause and resume, **edit** and delete (after a confirmation). **New schedule +** opens the form above the list: name, room or all lights, start and optional end, weekdays (with *Select all / Clear all*, *Weekdays*, *Weekend*), white light or scene, and an optional random shift of up to ±30 min. New and edited schedules show up in the Philips Hue app. |
 | **Bridge** | Name, model, software and API version, time zone and local time, Zigbee channel, and how many lights, rooms, zones, scenes and automations there are. Unreachable lights are counted too. |
 | **Settings** | Connection status, the developer app's Client ID and Client Secret, Hue sign-in, sign-out and token expiry. At the bottom: theme, light/dark mode and language. |
 
 The sidebar always shows the bridge's name and a quiet three-dot status (developer app, Hue account, bridge). On a phone-width window the navigation becomes a floating tab bar at the bottom.
 
-![Automations](images/automations-dark.png)
+![Automations](images/automations-dark.jpg)
+
+![Settings](images/settings-dark.jpg)
 
 ### Look and feel
 
 - **Themes:** *Carmine* (default), *Amber* and *Slate*, each in light and dark. *System* follows your Mac's appearance. The choice is stored in the browser and applied before the page paints, so there is no flash.
 - **Languages:** English (default), German, Spanish, French, Portuguese, Italian, Chinese, Japanese, Russian and Arabic (right to left). Pick one under **Settings → Display**.
+- **Screenshots** in this documentation use the Carmine theme in dark mode with the demo home (`--demo`). `--demo large` shows a big home with 30+ lights and smart plugs, `--demo empty` a freshly paired bridge.
 - **Exact values:** every brightness slider has a number field next to it. Type a value and press Enter; arrow keys step by 1, with Shift by 10; Escape restores the old value.
 - **Motion:** colours morph when a light changes, cards and lists ease in, switches and scenes respond to touch. With *Reduce motion* turned on in macOS, all of it is switched off; with *Reduce transparency*, the glass surfaces become solid.
 - **Random times:** a schedule's random window is shown as half before and half after the set time, e.g. a 45-minute window reads *up to 22.5 min earlier or later*.

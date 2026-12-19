@@ -95,6 +95,8 @@ const systemLight = window.matchMedia("(prefers-color-scheme: light)");
 let OFF_SWATCH = "#321f1f";
 
 function store(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode */ } }
+function readFlag(key) { try { return localStorage.getItem(key) === "1"; } catch { return false; } }
+const AI_NOTE_KEY = "hue-mcp.hide-ai-note";
 
 /* Cards and swatches mix light colours into the page ground, so they follow the theme. */
 function readPalette() {
@@ -441,7 +443,12 @@ function render() {
   const active = document.activeElement;
   const key = active && main.contains(active) ? active.dataset.key : null;
   const selection = key && typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd] : null;
-  main.innerHTML = renderView();
+  const html = renderView();
+  // Polling re-renders every few seconds; leave the DOM alone when nothing changed, so hover
+  // states, glass layers and running transitions are not reset (that showed as flicker).
+  if (html === render.last && !S.entering && !S.enter.size) { paint(); updateNav(); updateSync(); return; }
+  render.last = html;
+  main.innerHTML = html;
   paint();
   if (S.entering && S.data) {
     S.entering = false;
@@ -769,9 +776,13 @@ function viewAutomations(m) {
     ? `<ul class="list">${m.automations.map(automationItem).join("")}</ul>`
     : emptyState(t("auto.emptyTitle"), t("auto.emptyText"));
   const open = S.formOpen || !!S.editId;
+  const aiNote = readFlag(AI_NOTE_KEY) ? "" : `<div class="notice banner" role="note">${icon("alert")}
+      <p>${esc(t("auto.aiNote"))}</p>
+      <button type="button" class="btn btn-quiet btn-sm" data-act="ai-note-hide" data-key="ai-note">${esc(t("auto.dontShowAgain"))}</button></div>`;
   return `<header class="page-head"><div><h1>${esc(t("auto.title"))}</h1>
       <p class="sub">${esc(t("auto.sub"))}</p></div>
       ${open ? "" : `<button type="button" class="btn btn-primary" data-act="form-open" data-key="f-open">${esc(t("form.newTitle"))}${icon("plus")}</button>`}</header>
+    ${aiNote}
     ${open ? `<section class="form-panel ${S.editId ? "is-editing" : ""}" id="schedule-panel" aria-labelledby="form-title">${scheduleForm(m)}</section>` : ""}
     <section class="auto-list" aria-label="${esc(t("auto.list"))}">${list}</section>`;
 }
@@ -1206,6 +1217,10 @@ main.addEventListener("click", async (e) => {
       quietly(send("DELETE", `/api/automations/${id}`).then(() => toast(t("auto.deleted", { name: a?.name || t("auto.tagOther") }))));
       break;
     }
+    case "ai-note-hide":
+      store(AI_NOTE_KEY, "1");
+      render();
+      break;
     case "form-open":
       openForm();
       break;
