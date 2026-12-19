@@ -70,9 +70,10 @@ def _read_json(path: str) -> dict[str, Any]:
 
 
 def _write_private_json(path: str, data: dict[str, Any]) -> None:
-    os.makedirs(CONFIG_DIR, exist_ok=True)
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
     tmp = path + ".tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.chmod(tmp, 0o600)  # the mode above is ignored if a stale tmp file already exists
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2)
     os.replace(tmp, path)
@@ -81,7 +82,8 @@ def _write_private_json(path: str, data: dict[str, Any]) -> None:
 def load_app() -> dict[str, str]:
     app = _read_json(APP_FILE)
     cid, secret = app.get("client_id", ""), app.get("client_secret", "")
-    if not cid or not secret or cid.startswith("HIER_") or secret.startswith("HIER_"):
+    placeholders = ("PASTE_", "HIER_")  # values from the setup guide that were not replaced
+    if not cid or not secret or cid.startswith(placeholders) or secret.startswith(placeholders):
         raise RuntimeError(f"client_id/client_secret missing in {APP_FILE}")
     return {"client_id": cid, "client_secret": secret}
 

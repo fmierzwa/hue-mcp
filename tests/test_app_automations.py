@@ -94,3 +94,30 @@ def test_existing_scene_is_recalled_without_creating_one(created_scenes: list[di
 def test_invalid_input_is_rejected(created_scenes: list[dict[str, Any]], kwargs: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         aa.build_schedule(FakeHome(), name="x", **kwargs)
+
+
+@pytest.mark.parametrize(
+    "bad_id",
+    ["", "1", "../scene/" + SCENE_ID, SCENE_ID + "/../../scene", SCENE_ID + "?x=1", "not-a-uuid"],
+)
+def test_automation_id_must_be_a_uuid(monkeypatch: pytest.MonkeyPatch, bad_id: str) -> None:
+    def no_network(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("v2 must not be called with an invalid ID")
+
+    monkeypatch.setattr(aa, "v2", no_network)
+    with pytest.raises(ValueError):
+        aa.set_enabled(bad_id, False)
+    with pytest.raises(ValueError):
+        aa.delete(bad_id)
+
+
+def test_valid_automation_id_is_passed_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_v2(method: str, path: str, body: Any = None) -> Any:
+        calls.append((method, path))
+        return {"data": []}
+
+    monkeypatch.setattr(aa, "v2", fake_v2)
+    aa.set_enabled(SCENE_ID.upper(), True)
+    assert calls == [("PUT", f"behavior_instance/{SCENE_ID}")]

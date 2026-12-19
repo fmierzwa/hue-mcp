@@ -340,8 +340,8 @@ The server supports the following command line arguments when run directly:
 # Run with stdio transport (default, for MCP clients)
 python hue_server.py
 
-# Run with custom host and port (HTTP/SSE mode)
-python hue_server.py --sse --host 0.0.0.0 --port 8888
+# Run with a custom port (HTTP/SSE mode, reachable from this computer only)
+python hue_server.py --sse --port 8888
 
 # Enable debug logging
 python hue_server.py --log-level debug
@@ -356,6 +356,8 @@ python hue_server.py --help
 | `--port` | Port to run the server on (SSE mode only) | `8080` |
 | `--log-level` | Logging level (debug, info, warning, error, critical) | `info` |
 | `--sse` | Run server using SSE transport instead of stdio | `False` |
+
+> **Security note:** SSE mode has no authentication, so it is meant for this computer only. Keep the default `--host 127.0.0.1`. The server only accepts requests addressed to `localhost` / `127.0.0.1` (DNS rebinding protection of the MCP SDK); requests from other devices are rejected with `421`, even when you bind to `0.0.0.0`. To use it from another machine, put an authenticating reverse proxy or an SSH tunnel in front.
 
 ### Development Mode
 

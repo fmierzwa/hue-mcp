@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- The bridge application key is no longer written to the log (`phue` logged it at INFO level on every start)
+- `~/.hue-mcp/config.json` is written with owner-only permissions (`0600`), like the remote token file
+- Automation IDs passed to `set_app_automation_enabled` / `delete_app_automation` must be UUIDs, so they cannot redirect the request to another resource path
+- SSE mode prints a warning when bound to a non-loopback host; the README no longer suggests `--host 0.0.0.0`
+- Updated locked dependencies with known advisories (`mcp`, `starlette`, `h11`, `anyio`, `certifi` and others); `mcp` now requires `>=1.28.1,<2`
+
+### Changed
+- SSE mode only accepts requests addressed to `localhost` / `127.0.0.1` (DNS rebinding protection in the newer MCP SDK). Requests from other devices get `421`, also with `--host 0.0.0.0`
+
+### Fixed
+- Unreplaced `PASTE_…` placeholders in `~/.hue-mcp/remote.json` are reported as missing credentials
+- The `create_app_schedule` description no longer names a fixed time zone
+
 ## [0.4.0] - 2026-12-19 (fork: fmierzwa/hue-mcp)
 
 ### Added

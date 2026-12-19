@@ -60,7 +60,7 @@ uv run python hue_remote.py status   # print bridge name, model, API version, ti
 |---|---|---|
 | `~/.hue-mcp/remote.json` | `client_id`, `client_secret` of your developer app | `0600` (set it yourself) |
 | `~/.hue-mcp/remote_token.json` | access/refresh token, expiry, bridge username | `0600` (written by hue-mcp) |
-| `~/.hue-mcp/config.json` | local mode only: bridge IP and username | |
+| `~/.hue-mcp/config.json` | local mode only: bridge IP and username | `0600` (written by hue-mcp) |
 
 - These files live outside the repository; never commit them.
 - The callback listener binds to `127.0.0.1` only and stops after one request or 5 minutes.
