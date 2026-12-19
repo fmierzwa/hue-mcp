@@ -56,7 +56,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from phue import Bridge
 
 import hue_app_automations
-from hue_remote import RemoteBridge, remote_configured
+from hue_remote import RemoteBridge, _write_private_json, remote_configured
 
 # --- Configuration ---
 # You can customize these values or load from a config file
@@ -72,6 +72,9 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 logging.basicConfig(level=logging.INFO,
                    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger("hue-mcp")
+# phue logs the bridge application key ("Using username: ...") at INFO level.
+# MCP hosts write stderr to log files, so keep that credential out of them.
+logging.getLogger("phue").setLevel(logging.WARNING)
 
 # --- Server Context Setup ---
 
@@ -92,7 +95,7 @@ async def hue_lifespan(server: FastMCP) -> AsyncIterator[HueContext]:
     3. Building a cache of light information
     """
     # Ensure config directory exists
-    os.makedirs(CONFIG_DIR, exist_ok=True)
+    os.makedirs(CONFIG_DIR, mode=0o700, exist_ok=True)
 
     # Load saved config if it exists
     bridge_ip = BRIDGE_IP
@@ -131,13 +134,12 @@ async def hue_lifespan(server: FastMCP) -> AsyncIterator[HueContext]:
         # Connect to the bridge (this may prompt user to press the link button)
         bridge.connect()
 
-        # Save the configuration
-        with open(CONFIG_FILE, 'w') as f:
-            json.dump({
-                'bridge_ip': bridge.ip,
-                'username': bridge.username
-            }, f)
-            logger.info(f"Saved configuration to {CONFIG_FILE}")
+        # Save the configuration (contains the bridge application key: owner-only file)
+        _write_private_json(CONFIG_FILE, {
+            'bridge_ip': bridge.ip,
+            'username': bridge.username
+        })
+        logger.info(f"Saved configuration to {CONFIG_FILE}")
 
         # Build a cache of light information for faster access
         light_info = bridge.get_light()
@@ -1144,7 +1146,7 @@ def create_app_schedule(
 
     Args:
         name: Name shown in the Hue app (max 32 characters)
-        start_time: Start "HH:MM" (bridge time zone, Europe/Berlin)
+        start_time: Start "HH:MM" in the bridge's time zone
         target: "all" for all lights, or a room/zone name such as "Wohnzimmer"
         end_time: Optional end "HH:MM"; the lights turn off at the end
         Only action "on"/"scene" schedules are shown in the Hue app (they recall a scene).
@@ -1274,6 +1276,13 @@ if __name__ == "__main__":
     if args.sse:
         print(f"Starting Philips Hue MCP Server on {args.host}:{args.port}", file=sys.stderr)
         print("Press Ctrl+C to stop the server", file=sys.stderr)
+        if args.host not in ("127.0.0.1", "localhost", "::1"):
+            print(
+                f"WARNING: SSE mode has no authentication. Binding to {args.host} opens the "
+                "port to other devices; their requests are rejected (only requests addressed "
+                "to localhost are accepted). Use the default --host 127.0.0.1.",
+                file=sys.stderr,
+            )
 
         # Run the server using mcp.run() or manually with Uvicorn
         # mcp.run(host=args.host, port=args.port)  # Use this for direct execution

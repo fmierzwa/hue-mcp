@@ -5,6 +5,8 @@ This test suite provides basic tests for the hue_server module.
 Run with: pytest
 """
 
+import os
+
 import pytest
 
 
@@ -123,3 +125,30 @@ def test_get_all_lights():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_phue_does_not_log_the_application_key():
+    """phue logs 'Using username: <key>' at INFO; the server must silence that."""
+    import logging
+
+    import hue_server  # noqa: F401
+
+    assert not logging.getLogger("phue").isEnabledFor(logging.INFO)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_config_files_are_owner_only(tmp_path, monkeypatch):
+    import stat
+
+    import hue_remote
+
+    monkeypatch.setattr(hue_remote, "CONFIG_DIR", str(tmp_path / "cfg"))
+    target = tmp_path / "cfg" / "config.json"
+    os.makedirs(tmp_path / "cfg")
+    stale = tmp_path / "cfg" / "config.json.tmp"
+    stale.write_text("{}")
+    os.chmod(stale, 0o644)  # a leftover tmp file must not keep its loose mode
+
+    hue_remote._write_private_json(str(target), {"username": "key"})
+
+    assert stat.S_IMODE(os.stat(target).st_mode) == 0o600

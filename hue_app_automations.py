@@ -15,9 +15,12 @@ next occurrence of the start time.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from hue_v2 import v2
+
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 SCHEDULE_SCRIPT_ID = "7238c707-8693-4f19-9095-ccdc1444d228"
 # The Hue app only shows schedules whose "what" recalls a scene. Like the app, we create a
@@ -268,11 +271,21 @@ def create_schedule(**kwargs: Any) -> dict[str, Any]:
     return summarize(inst, Home(), {SCHEDULE_SCRIPT_ID: "Schedule"})
 
 
+def _checked_id(resource_id: str) -> str:
+    """IDs go into the request path, so accept only UUIDs (no '/', '..' or query strings)."""
+    rid = resource_id.strip().lower()
+    if not _UUID_RE.fullmatch(rid):
+        raise ValueError(f"Invalid ID '{resource_id}': expected a UUID from list_app_automations")
+    return rid
+
+
 def set_enabled(automation_id: str, enabled: bool) -> Any:
+    automation_id = _checked_id(automation_id)
     return v2("PUT", f"behavior_instance/{automation_id}", {"enabled": enabled})
 
 
 def delete(automation_id: str) -> Any:
+    automation_id = _checked_id(automation_id)
     inst = v2("GET", f"behavior_instance/{automation_id}")["data"][0]
     res = v2("DELETE", f"behavior_instance/{automation_id}")
     for sid in _our_scene_ids(inst):
