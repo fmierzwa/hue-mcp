@@ -1,7 +1,7 @@
 [project]
 name = "hue-mcp"
-version = "0.3.0"
-description = "Model Context Protocol server for Philips Hue smart lighting control"
+version = "0.4.0"
+description = "Model Context Protocol server for Philips Hue smart lighting control (local or via the Hue Remote API)"
 readme = "README.md"
 authors = [
     { name = "Thomas Rohde" }
@@ -78,7 +78,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]
-only-include = ["hue_server.py"]
+only-include = ["hue_server.py", "hue_remote.py", "hue_v2.py", "hue_app_automations.py"]
 
 [tool.uv]
 dev-dependencies = [

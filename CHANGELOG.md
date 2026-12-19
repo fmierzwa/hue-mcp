@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19 (fork: fmierzwa/hue-mcp)
+
+### Added
+- Remote mode via the Hue Remote API (`hue_remote.py`): OAuth login with a local callback, automatic token refresh, remote bridge pairing without pressing the link button, `RemoteBridge` so all existing tools work through the cloud
+- Minimal CLIP v2 client over the Remote API (`hue_v2.py`)
+- Hue app lighting schedules (`hue_app_automations.py`) and tools `list_app_automations`, `create_app_schedule`, `set_app_automation_enabled`, `delete_app_automation`; schedules recall a per-schedule scene so they are shown and editable in the Philips Hue app
+- Documentation: step-by-step setup guide, remote mode and app automation docs (`docs/`)
+- Offline tests for the schedule builder
+
+### Fixed
+- Startup messages are written to stderr, so they no longer corrupt the MCP stdio stream
+- Transient network errors (TLS EOF, resets, timeouts) are retried with backoff
+- Wheel packaging now includes all modules, not only `hue_server.py`
+
 ## [0.3.0] - 2025-10-30
 
 ### Changed
