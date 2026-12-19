@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `~/.hue-mcp/config.json` is written with owner-only permissions (`0600`), like the remote token file
 - Automation IDs passed to `set_app_automation_enabled` / `delete_app_automation` must be UUIDs, so they cannot redirect the request to another resource path
 - SSE mode prints a warning when bound to a non-loopback host; the README no longer suggests `--host 0.0.0.0`
+- Error messages from the Hue Cloud no longer contain the bridge application key (`/api/<key>/…` is shown as `/api/***/…`); they reach logs and tool output
 - Updated locked dependencies with known advisories (`mcp`, `starlette`, `h11`, `anyio`, `certifi` and others); `mcp` now requires `>=1.28.1,<2`
 
 ### Changed
