@@ -1,16 +1,17 @@
-# Philips Hue MCP Server
+# Philips Hue MCP Server for Claude
 
 [![Python Version](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![MCP](https://img.shields.io/badge/MCP-Compatible-green.svg)](https://modelcontextprotocol.io)
 
-A Model Context Protocol (MCP) server for controlling Philips Hue smart lighting from AI assistants like Claude.
+A Model Context Protocol (MCP) server for controlling Philips Hue smart lighting from Claude and other MCP clients, from anywhere via the Hue Cloud, with a local web app.
 
 > **Fork notice:** This is a fork of [thomasrohde/hue-mcp](https://github.com/thomasrohde/hue-mcp) by Thomas Rohde (MIT).
 > It adds:
 >
 > - **Remote mode via the Hue Remote API**: control your lights from anywhere, no need to be on the bridge's network. Pairing works remotely, without pressing the bridge button.
 > - **Lighting schedules that appear in the Philips Hue app** (Automations → *Lighting schedule*), created, listed, paused and deleted from Claude.
+> - **Local web app** (`hue_web.py`): rooms, lights, scenes, schedules, bridge info and Hue access keys in your browser.
 > - Fixes: stdio-safe startup output, network retries, packaging of all modules.
 
 ## Start here
@@ -21,6 +22,7 @@ More documentation:
 
 - [Remote mode (Hue Remote API)](docs/REMOTE_API.md): how the cloud connection, login and tokens work
 - [Hue app automations](docs/APP_AUTOMATIONS.md): schedule tools, parameters, format and limitations
+- [Web app](docs/WEB_UI.md): local control panel in the browser (`uv run python hue_web.py`)
 - [Changelog](CHANGELOG.md)
 
 Example requests once it is set up:
@@ -32,7 +34,7 @@ Example requests once it is set up:
 
 ## Table of Contents
 
-- [Philips Hue MCP Server](#philips-hue-mcp-server)
+- [Philips Hue MCP Server for Claude](#philips-hue-mcp-server-for-claude)
   - [Start here](#start-here)
   - [Table of Contents](#table-of-contents)
   - [Overview](#overview)
@@ -111,8 +113,8 @@ Then in Claude, start with: "I'd like to control my Philips Hue lights. Can you 
 
 ```bash
 # Clone the repository
-git clone https://github.com/fmierzwa/hue-mcp.git
-cd hue-mcp
+git clone https://github.com/fmierzwa/philips-hue-claude-mcp.git
+cd philips-hue-claude-mcp
 
 # Install dependencies and create virtual environment automatically
 uv sync
@@ -125,8 +127,8 @@ source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
 ```bash
 # Clone the repository
-git clone https://github.com/fmierzwa/hue-mcp.git
-cd hue-mcp
+git clone https://github.com/fmierzwa/philips-hue-claude-mcp.git
+cd philips-hue-claude-mcp
 
 # Create and activate a virtual environment
 python -m venv .venv
@@ -408,15 +410,18 @@ We are passionate about supporting contributors of all levels of experience and 
 ### Project Structure
 
 ```
-hue-mcp/
+philips-hue-claude-mcp/
 ├── hue_server.py            # Main MCP server implementation
 ├── hue_remote.py            # Hue Remote API: OAuth login, tokens, RemoteBridge (fork)
 ├── hue_v2.py                # Minimal CLIP v2 client over the Remote API (fork)
 ├── hue_app_automations.py   # Hue app lighting schedules (fork)
+├── hue_web.py               # Local web app: server and JSON API (fork)
+├── web/                     # Web app page, styles and script (fork)
 ├── docs/
 │   ├── SETUP_GUIDE.md       # Step-by-step setup
 │   ├── REMOTE_API.md        # Remote mode internals
-│   └── APP_AUTOMATIONS.md   # Schedule tools and format
+│   ├── APP_AUTOMATIONS.md   # Schedule tools and format
+│   └── WEB_UI.md            # Web app
 ├── pyproject.toml           # Project configuration and dependencies
 ├── README.md                # This file
 ├── CONTRIBUTING.md          # Contribution guidelines

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Local web app (`hue_web.py`, `web/`): rooms and zones as cards in their current light color, per-light brightness, white tone and color, scenes, Hue app lighting schedules (list, pause, create, delete), bridge information, and access management (Client ID/Secret, Hue login and remote pairing from the browser, disconnect). Listens on `127.0.0.1` only, checks Host, Origin and a per-run token, and never sends secrets to the browser. `--demo` shows a made-up home. See `docs/WEB_UI.md`
+- `hue_remote`: `authorize_url`, `finish_login`, `save_app`, `access_status` and `disconnect` for use outside the CLI login
+- `hue_v2.v2("GET", "")` reads all resources in one request
+
+
 ### Security
 - The bridge application key is no longer written to the log (`phue` logged it at INFO level on every start)
 - `~/.hue-mcp/config.json` is written with owner-only permissions (`0600`), like the remote token file
@@ -16,13 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated locked dependencies with known advisories (`mcp`, `starlette`, `h11`, `anyio`, `certifi` and others); `mcp` now requires `>=1.28.1,<2`
 
 ### Changed
+- Project renamed to `philips-hue-claude-mcp` on GitHub
 - SSE mode only accepts requests addressed to `localhost` / `127.0.0.1` (DNS rebinding protection in the newer MCP SDK). Requests from other devices get `421`, also with `--host 0.0.0.0`
 
 ### Fixed
 - Unreplaced `PASTE_…` placeholders in `~/.hue-mcp/remote.json` are reported as missing credentials
 - The `create_app_schedule` description no longer names a fixed time zone
 
-## [0.4.0] - 2026-12-19 (fork: fmierzwa/hue-mcp)
+## [0.4.0] - 2026-12-19 (fork: fmierzwa/philips-hue-claude-mcp)
 
 ### Added
 - Remote mode via the Hue Remote API (`hue_remote.py`): OAuth login with a local callback, automatic token refresh, remote bridge pairing without pressing the link button, `RemoteBridge` so all existing tools work through the cloud

@@ -198,8 +198,71 @@ class RemoteBridge(Bridge):
 
 # --- login flow ---------------------------------------------------------------
 
-def login() -> None:
+def authorize_url(state: str) -> str:
+    """URL of the Hue login page for the developer app in ~/.hue-mcp/remote.json."""
     app = load_app()
+    return AUTHORIZE_URL + "?" + urllib.parse.urlencode(
+        {"client_id": app["client_id"], "response_type": "code", "state": state}
+    )
+
+
+def finish_login(code: str) -> None:
+    """Exchange the OAuth code for tokens and pair with the bridge if not paired yet."""
+    tokens = _token_request({"grant_type": "authorization_code", "code": code})
+    _save_tokens(tokens)
+    tok = _read_json(TOKEN_FILE)
+    if not tok.get("username"):
+        remote_call("PUT", "/api/0/config", {"linkbutton": True})
+        resp = remote_call("POST", "/api", {"devicetype": DEVICE_TYPE})
+        username = resp[0]["success"]["username"]
+        _save_tokens(tokens, username=username)
+
+
+def save_app(client_id: str, client_secret: str | None) -> None:
+    """Store the developer app credentials; a None secret keeps the stored one."""
+    old: dict[str, Any] = {}
+    if os.path.exists(APP_FILE):
+        try:
+            old = _read_json(APP_FILE)
+        except ValueError:
+            old = {}
+    secret = client_secret if client_secret else old.get("client_secret", "")
+    _write_private_json(APP_FILE, {"client_id": client_id, "client_secret": secret})
+
+
+def access_status() -> dict[str, Any]:
+    """Login state without any secret: safe to show in a UI."""
+    app: dict[str, Any] = {}
+    tok: dict[str, Any] = {}
+    try:
+        app = _read_json(APP_FILE)
+    except (OSError, ValueError):
+        pass
+    try:
+        tok = _read_json(TOKEN_FILE)
+    except (OSError, ValueError):
+        pass
+    placeholders = ("PASTE_", "HIER_")
+    cid = str(app.get("client_id") or "")
+    cid_ok = bool(cid) and not cid.startswith(placeholders)
+    secret = str(app.get("client_secret") or "")
+    return {
+        "client_id": cid if cid_ok else "",
+        "client_secret_set": bool(secret) and not secret.startswith(placeholders),
+        "signed_in": bool(tok.get("refresh_token")),
+        "paired": bool(tok.get("username")),
+        "access_token_expires_at": tok.get("expires_at"),
+        "callback_url": f"http://localhost:{CALLBACK_PORT}/callback",
+    }
+
+
+def disconnect() -> None:
+    """Forget the Hue login and bridge pairing on this computer."""
+    if os.path.exists(TOKEN_FILE):
+        os.remove(TOKEN_FILE)
+
+
+def login() -> None:
     state = secrets.token_urlsafe(16)
     result: dict[str, str] = {}
 
@@ -221,9 +284,7 @@ def login() -> None:
             pass
 
     server = HTTPServer(("127.0.0.1", CALLBACK_PORT), Handler)
-    url = AUTHORIZE_URL + "?" + urllib.parse.urlencode(
-        {"client_id": app["client_id"], "response_type": "code", "state": state}
-    )
+    url = authorize_url(state)
     print("Open this URL to log in:", url, flush=True)
     webbrowser.open(url)
     server.timeout = 300
@@ -234,16 +295,8 @@ def login() -> None:
     if not result.get("code"):
         sys.exit("No login code received (timeout).")
 
-    tokens = _token_request({"grant_type": "authorization_code", "code": result["code"]})
-    _save_tokens(tokens)
     print("OAuth ok, pairing with the bridge ...", flush=True)
-
-    tok = _read_json(TOKEN_FILE)
-    if not tok.get("username"):
-        remote_call("PUT", "/api/0/config", {"linkbutton": True})
-        resp = remote_call("POST", "/api", {"devicetype": DEVICE_TYPE})
-        username = resp[0]["success"]["username"]
-        _save_tokens(tokens, username=username)
+    finish_login(result["code"])
     print("Done: bridge paired via the Hue Cloud.", flush=True)
 
 

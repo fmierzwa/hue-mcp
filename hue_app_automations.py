@@ -16,6 +16,7 @@ next occurrence of the start time.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from hue_v2 import v2
@@ -79,14 +80,21 @@ def _fmt_tp(tp: dict[str, Any] | None) -> str | None:
 class Home:
     """Snapshot of rooms, zones and lights with their v2 IDs."""
 
-    def __init__(self) -> None:
-        self.home_id = v2("GET", "bridge_home")["data"][0]["id"]
-        lights = v2("GET", "light")["data"]
+    def __init__(self, resources: list[dict[str, Any]] | None = None) -> None:
+        """Read rooms, zones, lights and scenes from the bridge, or from an existing resource list."""
+
+        def get(rtype: str) -> list[dict[str, Any]]:
+            if resources is None:
+                return list(v2("GET", rtype)["data"])
+            return [r for r in resources if r.get("type") == rtype]
+
+        self.home_id = get("bridge_home")[0]["id"]
+        lights = get("light")
         self.light_names = {lt["id"]: lt["metadata"]["name"] for lt in lights}
         light_by_device = {lt["owner"]["rid"]: lt["id"] for lt in lights}
         self.groups: dict[str, dict[str, Any]] = {}
         for rtype in ("room", "zone"):
-            for g in v2("GET", rtype)["data"]:
+            for g in get(rtype):
                 ids = []
                 for c in g.get("children", []):
                     if c["rtype"] == "light":
@@ -94,7 +102,7 @@ class Home:
                     elif c["rtype"] == "device" and c["rid"] in light_by_device:
                         ids.append(light_by_device[c["rid"]])
                 self.groups[g["id"]] = {"name": g["metadata"]["name"], "rtype": rtype, "lights": ids}
-        self.scenes = {s["id"]: s for s in v2("GET", "scene")["data"]}
+        self.scenes = {s["id"]: s for s in get("scene")}
 
     def name_of(self, rid: str) -> str:
         if rid == self.home_id:
@@ -153,7 +161,10 @@ def build_schedule(
     scene: str | None = None,
     randomize_minutes: int | None = None,
     enabled: bool = True,
+    *,
+    make_scene: Callable[..., str] | None = None,
 ) -> dict[str, Any]:
+    """Build a behavior_instance payload; make_scene creates the scene (default: on the bridge)."""
     group, light_ids = home.resolve_target(target)
     if not light_ids and action != "scene":
         raise ValueError("The target contains no lights")
@@ -163,7 +174,7 @@ def build_schedule(
             raise ValueError("action='scene' requires the scene parameter")
         what = [{"group": group, "recall": {"rid": home.resolve_scene(scene, group), "rtype": "scene"}}]
     elif action == "on":
-        scene_id = create_schedule_scene(
+        scene_id = (make_scene or create_schedule_scene)(
             group, light_ids,
             brightness_percent if brightness_percent is not None else 100,
             color_temperature or 2700,
