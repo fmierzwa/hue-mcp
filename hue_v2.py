@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from hue_remote import TOKEN_FILE, _read_json, get_access_token, urlopen_retry
+from hue_remote import TOKEN_FILE, _read_json, get_access_token, redact, urlopen_retry
 
 V2_BASE = "https://api.meethue.com/route/clip/v2/resource/"
 
@@ -30,5 +30,6 @@ def v2(method: str, path: str, body: Any = None) -> Any:
         except urllib.error.HTTPError as e:
             if e.code == 401 and attempt == 0:
                 continue
-            raise RuntimeError(f"Hue v2 {method} {path}: {e.code} {e.read().decode()[:500]}") from e
+            detail = e.read().decode(errors="replace")[:500]
+            raise RuntimeError(redact(f"Hue v2 {method} {path}: {e.code} {detail}")) from e
     raise RuntimeError("unreachable")

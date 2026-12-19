@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -145,6 +146,24 @@ def get_access_token(force_refresh: bool = False) -> str:
         return str(tok["access_token"])
 
 
+_API_KEY_IN_PATH = re.compile(r"(/api/)(?!0(?:/|$))[^/\s\"'?]+")
+
+
+def redact(text: str) -> str:
+    """Remove the bridge application key from text that may end up in logs or tool output.
+
+    v1 paths look like /api/<key>/lights; the key grants full control of the bridge.
+    """
+    text = _API_KEY_IN_PATH.sub(r"\1***", text)
+    try:
+        key = _read_json(TOKEN_FILE).get("username")
+    except (OSError, ValueError):
+        key = None
+    if key:
+        text = text.replace(str(key), "***")
+    return text
+
+
 def remote_call(method: str, path: str, body: Any = None) -> Any:
     """Call https://api.meethue.com/route<path> with automatic token refresh."""
     for attempt in (0, 1):
@@ -161,7 +180,8 @@ def remote_call(method: str, path: str, body: Any = None) -> Any:
         except urllib.error.HTTPError as e:
             if e.code == 401 and attempt == 0:
                 continue
-            raise RuntimeError(f"Hue Cloud {method} {path}: {e.code} {e.read().decode()[:300]}") from e
+            detail = e.read().decode(errors="replace")[:300]
+            raise RuntimeError(redact(f"Hue Cloud {method} {path}: {e.code} {detail}")) from e
     raise RuntimeError("unreachable")
 
 
