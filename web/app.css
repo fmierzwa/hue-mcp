@@ -410,7 +410,8 @@ input[type="range"].ct:focus-visible { outline: 2px solid var(--focus); outline-
   isolation: isolate; overflow: hidden;
   box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 1px var(--glass-edge), 0 18px 36px -22px var(--card-glow), var(--shadow);
   transition: --card 700ms var(--ease-out), --card-2 700ms var(--ease-out), --card-glow 700ms var(--ease-out),
-    box-shadow 400ms var(--ease-out), color 300ms, transform 160ms var(--ease-out);
+    box-shadow 400ms var(--ease-out), color 300ms, transform 160ms var(--ease-out),
+    filter 300ms var(--ease-out), outline-color 200ms;
 }
 .room::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
@@ -420,7 +421,15 @@ input[type="range"].ct:focus-visible { outline: 2px solid var(--focus); outline-
 .room.is-off { background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); }
 .room:has(.room-open:active) { transform: scale(0.98); }
 .level-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
-.room.is-selected { box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 2px color-mix(in srgb, var(--card-ink) 70%, transparent), 0 18px 36px -22px var(--card-glow), var(--shadow); }
+/* The room shown on the right: a clear ring with air around it. The other lit rooms step back a
+   little, so the choice reads at a glance even when every card is the same warm white. */
+.room { outline: 2px solid transparent; outline-offset: 4px; }
+.room.is-selected { outline-color: color-mix(in srgb, var(--ink) 88%, transparent); }
+.home-grid:has(.room.is-selected) .room.is-on:not(.is-selected) { filter: saturate(0.72) brightness(0.8); }
+.home-grid:has(.room.is-selected) .room.is-on:not(.is-selected):hover { filter: saturate(0.88) brightness(0.92); }
+/* keyboard focus rings the whole card instead of the name */
+.room-open:focus-visible { outline: none; }
+.room:has(.room-open:focus-visible) { outline-color: var(--focus); }
 .room-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .room-open {
   flex: 1; min-width: 0; display: grid; gap: 2px; text-align: start;

@@ -152,6 +152,9 @@ const S = {
   enter: new Set(),
   entering: true,
 };
+S.keyboard = false; // last input was the keyboard
+addEventListener("keydown", (e) => { if (!e.metaKey && !e.ctrlKey) S.keyboard = true; }, true);
+addEventListener("pointerdown", () => { S.keyboard = false; }, true);
 
 function defaultForm() {
   return {
@@ -463,7 +466,8 @@ function render() {
   if (key) {
     const el = main.querySelector(`[data-key="${CSS.escape(key)}"]`);
     if (el) {
-      el.focus({ preventScroll: true });
+      // restoring focus after a re-render must not show a focus ring after a mouse click
+      el.focus({ preventScroll: true, focusVisible: S.keyboard });
       if (selection) try { el.setSelectionRange(...selection); } catch { /* not a text field */ }
     }
   }
